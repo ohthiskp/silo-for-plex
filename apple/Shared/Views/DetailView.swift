@@ -1147,6 +1147,9 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
     static let actionGap: CGFloat = 10
     /// The card's corner buttons (X, Watched).
     static let cornerButton: CGFloat = 40
+    /// Keeps the corner glass dark enough for its white glyph over bright art
+    /// (Severance's white office hid the X and the eye).
+    static let cornerTint = Color.black.opacity(0.3)
     /// The Download and My List pills under Resume.
     static let pillHeight: CGFloat = 48
     /// The card's top corners (Plex's card, 2026-11-26).
@@ -1446,7 +1449,7 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
             Button(action: close) {
               Image(systemName: "xmark")
             }
-            .astraIconButton(size: PhoneDetail.cornerButton, variant: .clear)
+            .astraIconButton(size: PhoneDetail.cornerButton, variant: .clear, tint: PhoneDetail.cornerTint)
             .accessibilityLabel("Close")
             .padding(PhoneDetail.closeInset)
           }
@@ -1692,7 +1695,7 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
         Image(systemName: on ? "eye.fill" : "eye")
           .contentTransition(.symbolEffect(.replace))
       }
-      .astraIconButton(size: PhoneDetail.cornerButton, variant: .clear)
+      .astraIconButton(size: PhoneDetail.cornerButton, variant: .clear, tint: PhoneDetail.cornerTint)
       .sensoryFeedback(.success, trigger: on)
       .accessibilityLabel(on ? "Mark as Unwatched" : "Mark as Watched")
     }
