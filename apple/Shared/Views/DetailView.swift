@@ -203,10 +203,9 @@ struct DetailView: View {
       // KP (2026-11-26): a card like Plex's, rounded at the top just under the
       // status bar, with a glass X.
       .modifier(
-        PhoneDetailCard(
-          enabled: narrow,
-          download: shown.type != .collection && !shown.isCatalogOnly ? shown : nil
-        ) { if !path.isEmpty { path.removeLast() } })
+        PhoneDetailCard(enabled: narrow, watched: showsWatchedToggle ? playTarget : nil, library: library) {
+          if !path.isEmpty { path.removeLast() }
+        })
       .sheet(isPresented: $showAllCast) { PhoneCastList(roles: titleItem.roles) }
       .sheet(item: $allRelated) { hub in
         PhoneRelatedGrid(library: library, hub: hub) { picked in
@@ -1145,8 +1144,10 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
     static let cardLogoWidth: CGFloat = 290
     /// The gap between Resume and the round buttons beside it.
     static let actionGap: CGFloat = 10
-    /// The card's corner buttons (X, Download).
+    /// The card's corner buttons (X, Watched).
     static let cornerButton: CGFloat = 40
+    /// The Download and My List pills under Resume.
+    static let pillHeight: CGFloat = 48
     /// The card's top corners (Plex's card, 2026-11-26).
     static let cardRadius: CGFloat = 34
     /// The X's distance from the card's top and leading edges.
@@ -1320,18 +1321,29 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
       .disabled(shown.isCatalogOnly || !app.canPlay(playTarget))
     }
 
-    /// Resume, then My List and Mark as Watched as round glass to its right
-    /// (KP, 2026-11-27). Download sits in the card's top-right corner.
+    /// Resume across the card, then Download (left) and My List (right) as
+    /// two glass pills under it (KP, 2026-11-28). Watched is the eye in the
+    /// card's top-right corner.
     private var phonePlayRow: some View {
-      HStack(spacing: PhoneDetail.actionGap) {
+      VStack(spacing: PhoneDetail.actionGap) {
         phonePlayButton
-        if let target = watchlistTarget {
-          PhoneWatchlistColumn(item: target)
-        }
-        if !shown.isCatalogOnly, shown.type == .movie || playTarget.type == .episode {
-          PhoneWatchedColumn(library: library, item: playTarget)
+        let download = shown.type != .collection && !shown.isCatalogOnly
+        if download || watchlistTarget != nil {
+          HStack(spacing: PhoneDetail.actionGap) {
+            if download {
+              DownloadButton(item: shown, pill: true)
+            }
+            if let target = watchlistTarget {
+              PhoneWatchlistColumn(item: target)
+            }
+          }
         }
       }
+    }
+
+    /// Movies and episodes can be marked watched from the card's eye.
+    private var showsWatchedToggle: Bool {
+      !shown.isCatalogOnly && (shown.type == .movie || playTarget.type == .episode)
     }
 
     var phoneCastRow: some View {
@@ -1409,8 +1421,9 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
   /// and Download at its top right.
   struct PhoneDetailCard: ViewModifier {
     var enabled: Bool
-    /// The title the top-right Download button saves (KP, 2026-11-27), if any.
-    var download: PlexMetadata? = nil
+    /// The title the top-right eye marks watched (KP, 2026-11-28), if any.
+    var watched: PlexMetadata? = nil
+    var library: LibraryStore? = nil
     var close: () -> Void
 
     @State private var topInset: CGFloat = Self.windowTopInset
@@ -1435,8 +1448,8 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
             .padding(PhoneDetail.closeInset)
           }
           .overlay(alignment: .topTrailing) {
-            if let download {
-              DownloadButton(item: download, corner: true)
+            if let watched, let library {
+              PhoneWatchedColumn(library: library, item: watched)
                 .padding(PhoneDetail.closeInset)
             }
           }
@@ -1590,6 +1603,31 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
     }
   }
 
+  /// A wide glass pill: icon and a short name side by side (KP, 2026-11-28:
+  /// "make the pills bigger not just circles"). Shares its row equally.
+  struct PhonePillLabel<Icon: View>: View {
+    var title: String
+    @ViewBuilder var icon: Icon
+
+    var body: some View {
+      HStack(spacing: 8) {
+        icon.font(.system(size: 17, weight: .semibold))
+        Text(title)
+          .astraFont(size: 15, weight: .semibold)
+          .lineLimit(1)
+          .minimumScaleFactor(0.8)
+      }
+      .foregroundStyle(Astra.Color.ink)
+      .frame(maxWidth: .infinity)
+      .frame(height: PhoneDetail.pillHeight)
+      .astraGlass(in: Capsule(), variant: .regular, interactive: true)
+      .astraGlassEdge(Capsule(), strength: 0.6)
+      .contentShape(Capsule())
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(title)
+    }
+  }
+
   struct PhoneActionButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
       configuration.label
@@ -1608,7 +1646,7 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
       Button {
         Task { await app.toggleWatchlist(item) }
       } label: {
-        PhoneActionLabel(title: on ? "On My List" : "My List") {
+        PhonePillLabel(title: on ? "On My List" : "My List") {
           Image(systemName: on ? "bookmark.fill" : "bookmark").contentTransition(.symbolEffect(.replace))
         }
       }
@@ -1637,7 +1675,8 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
     }
   }
 
-  /// Mark as Watched / Watched: a tick in a ring, filled once watched; flips at once.
+  /// Mark as Watched / Watched: an eye in the card's top-right corner, a clear
+  /// glass circle like the X, filled once watched; flips at once (KP, 2026-11-28).
   struct PhoneWatchedColumn: View {
     var library: LibraryStore
     var item: PlexMetadata
@@ -1647,12 +1686,10 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
       Button {
         Task { await library.setWatched(item, watched: !on) }
       } label: {
-        PhoneActionLabel(title: on ? "Watched" : "Mark as Watched") {
-          Image(systemName: on ? "checkmark.circle.fill" : "checkmark.circle")
-            .contentTransition(.symbolEffect(.replace))
-        }
+        Image(systemName: on ? "eye.fill" : "eye")
+          .contentTransition(.symbolEffect(.replace))
       }
-      .buttonStyle(PhoneActionButtonStyle())
+      .astraIconButton(size: PhoneDetail.cornerButton, variant: .clear)
       .sensoryFeedback(.success, trigger: on)
       .accessibilityLabel(on ? "Mark as Unwatched" : "Mark as Watched")
     }
