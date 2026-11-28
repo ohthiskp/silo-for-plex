@@ -250,7 +250,8 @@ struct DetailView: View {
     #if os(iOS)
       if narrow {
         // The same picture as the card's art, so the colour runs on from it (KP, 2026-11-26).
-        PhoneFrostedBackground(library: library, item: titleItem, kind: .keyArt, imageURL: episodeStill)
+        // Shows keep the show's own art for every episode (KP, 2026-11-28).
+        PhoneFrostedBackground(library: library, item: titleItem, kind: .keyArt)
       } else {
         Astra.Color.bg.ignoresSafeArea()
       }
@@ -1281,9 +1282,11 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
       .background(alignment: .top) {
         ZStack {
           // KP (2026-11-09): framed so the faces end above the logo, for any title.
+          // KP (2026-11-28): always the show's high-quality art on the card,
+          // not each episode's still.
           FramedArtwork(
             library: library, item: titleItem, kind: .keyArt, zoneHeight: logoTop + 90, limitY: logoTop - 4,
-            imageURL: episodeStill, fadesTop: false)
+            fadesTop: false)
           PhoneDetail.backdropShade
         }
         .frame(width: width, height: logoTop + 90)
