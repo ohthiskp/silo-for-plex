@@ -203,7 +203,7 @@ struct DetailView: View {
       // KP (2026-11-26): a card like Plex's, rounded at the top just under the
       // status bar, with a glass X.
       .modifier(
-        PhoneDetailCard(enabled: narrow, watched: showsWatchedToggle ? playTarget : nil, library: library) {
+        PhoneDetailCard(enabled: narrow, watchlist: watchlistTarget) {
           if !path.isEmpty { path.removeLast() }
         })
       .sheet(isPresented: $showAllCast) { PhoneCastList(roles: titleItem.roles) }
@@ -1145,7 +1145,7 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
     static let cardLogoWidth: CGFloat = 290
     /// The gap between Resume and the round buttons beside it.
     static let actionGap: CGFloat = 10
-    /// The card's corner buttons (X, Watched).
+    /// The card's corner buttons (X, My List).
     static let cornerButton: CGFloat = 40
     /// Keeps the corner glass dark enough for its white glyph over bright art
     /// (Severance's white office hid the X and the eye).
@@ -1327,20 +1327,20 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
       .disabled(shown.isCatalogOnly || !app.canPlay(playTarget))
     }
 
-    /// Resume across the card, then Download (left) and My List (right) as
-    /// two glass pills under it (KP, 2026-11-28). Watched is the eye in the
-    /// card's top-right corner.
+    /// Resume across the card, then Download (left) and Watched (right) as
+    /// two glass pills under it; My List is the bookmark in the card's
+    /// top-right corner (KP, 2026-11-28/29).
     private var phonePlayRow: some View {
       VStack(spacing: PhoneDetail.actionGap) {
         phonePlayButton
         let download = shown.type != .collection && !shown.isCatalogOnly
-        if download || watchlistTarget != nil {
+        if download || showsWatchedToggle {
           HStack(spacing: PhoneDetail.actionGap) {
             if download {
               DownloadButton(item: shown, pill: true)
             }
-            if let target = watchlistTarget {
-              PhoneWatchlistColumn(item: target)
+            if showsWatchedToggle {
+              PhoneWatchedColumn(library: library, item: playTarget)
             }
           }
         }
@@ -1427,9 +1427,8 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
   /// and Download at its top right.
   struct PhoneDetailCard: ViewModifier {
     var enabled: Bool
-    /// The title the top-right eye marks watched (KP, 2026-11-28), if any.
-    var watched: PlexMetadata? = nil
-    var library: LibraryStore? = nil
+    /// The title the top-right bookmark adds to My List (KP, 2026-11-29), if any.
+    var watchlist: PlexMetadata? = nil
     var close: () -> Void
 
     @State private var topInset: CGFloat = Self.windowTopInset
@@ -1454,8 +1453,8 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
             .padding(PhoneDetail.closeInset)
           }
           .overlay(alignment: .topTrailing) {
-            if let watched, let library {
-              PhoneWatchedColumn(library: library, item: watched)
+            if let watchlist {
+              PhoneWatchlistColumn(item: watchlist)
                 .padding(PhoneDetail.closeInset)
             }
           }
@@ -1652,11 +1651,9 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
       Button {
         Task { await app.toggleWatchlist(item) }
       } label: {
-        PhonePillLabel(title: on ? "On My List" : "My List") {
-          Image(systemName: on ? "bookmark.fill" : "bookmark").contentTransition(.symbolEffect(.replace))
-        }
+        Image(systemName: on ? "bookmark.fill" : "bookmark").contentTransition(.symbolEffect(.replace))
       }
-      .buttonStyle(PhoneActionButtonStyle())
+      .astraIconButton(size: PhoneDetail.cornerButton, variant: .clear, tint: PhoneDetail.cornerTint)
       .sensoryFeedback(.success, trigger: on)
       .accessibilityLabel(on ? "Remove from My List" : "Add to My List")
       .task { await app.loadWatchlistIfNeeded() }
@@ -1681,8 +1678,8 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
     }
   }
 
-  /// Mark as Watched / Watched: an eye in the card's top-right corner, a clear
-  /// glass circle like the X, filled once watched; flips at once (KP, 2026-11-28).
+  /// Mark Watched / Watched: an eye pill beside Download, filled once watched;
+  /// flips at once (KP, 2026-11-29).
   struct PhoneWatchedColumn: View {
     var library: LibraryStore
     var item: PlexMetadata
@@ -1692,10 +1689,11 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
       Button {
         Task { await library.setWatched(item, watched: !on) }
       } label: {
-        Image(systemName: on ? "eye.fill" : "eye")
-          .contentTransition(.symbolEffect(.replace))
+        PhonePillLabel(title: on ? "Watched" : "Mark Watched") {
+          Image(systemName: on ? "eye.fill" : "eye").contentTransition(.symbolEffect(.replace))
+        }
       }
-      .astraIconButton(size: PhoneDetail.cornerButton, variant: .clear, tint: PhoneDetail.cornerTint)
+      .buttonStyle(PhoneActionButtonStyle())
       .sensoryFeedback(.success, trigger: on)
       .accessibilityLabel(on ? "Mark as Unwatched" : "Mark as Watched")
     }
