@@ -81,8 +81,8 @@ extension View {
   }
 
   /// A round glass icon button (back, close, player transport).
-  func astraIconButton(size: CGFloat = 44, variant: AstraGlassVariant = .regular) -> some View {
-    buttonStyle(GlassIconButtonStyle(size: size, variant: variant))
+  func astraIconButton(size: CGFloat = 44, variant: AstraGlassVariant = .regular, tint: Color? = nil) -> some View {
+    buttonStyle(GlassIconButtonStyle(size: size, variant: variant, tint: tint))
   }
 }
 
@@ -186,6 +186,8 @@ extension View {
 struct GlassIconButtonStyle: ButtonStyle {
   var size: CGFloat = 44
   var variant: AstraGlassVariant = .regular
+  /// A tint that keeps the glass dark over bright art (the iPhone Details card's corners).
+  var tint: Color? = nil
   /// White glyphs on dark glass; dark ones on the Light theme's bright glass.
   /// The player forces dark, so its controls stay white over video.
   @Environment(\.colorScheme) private var scheme
@@ -201,7 +203,7 @@ struct GlassIconButtonStyle: ButtonStyle {
       // below and the white glyph vanished; a dark tint keeps it dark glass.
       .astraGlass(
         in: Circle(), variant: variant, interactive: true,
-        tint: onArt && AstraAppearance.shared.palette.isLight ? .black.opacity(0.35) : nil)
+        tint: tint ?? (onArt && AstraAppearance.shared.palette.isLight ? .black.opacity(0.35) : nil))
       .tvFocusLift(1.12)
       .scaleEffect(configuration.isPressed ? 0.94 : 1)
       .astraAnimation(Astra.Motion.fast, value: configuration.isPressed)

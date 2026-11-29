@@ -12,6 +12,9 @@ struct DownloadButton: View {
   var wide = false
   /// A round glass icon with a short label under it (iPhone Details, KP's mockup).
   var labeled = false
+  /// A wide glass pill with the icon and a short name, under Resume on the
+  /// iPhone Details card (KP, 2026-11-28).
+  var pill = false
 
   @Environment(AppModel.self) private var app
   @State private var confirmDelete = false
@@ -47,6 +50,14 @@ struct DownloadButton: View {
             .frame(maxWidth: .infinity)
         }
         .astraSecondaryButton()
+      } else if pill {
+        #if os(iOS)
+          Button(action: tap) { PhonePillLabel(title: shortTitle) { icon } }
+            .buttonStyle(PhoneActionButtonStyle())
+        #else
+          Button(action: tap) { Label { Text(title) } icon: { icon } }
+            .astraSecondaryButton()
+        #endif
       } else if labeled {
         #if os(iOS)
           Button(action: tap) { PhoneActionLabel(title: shortTitle) { icon } }

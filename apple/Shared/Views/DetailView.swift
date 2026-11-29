@@ -202,7 +202,10 @@ struct DetailView: View {
       }
       // KP (2026-11-26): a card like Plex's, rounded at the top just under the
       // status bar, with a glass X.
-      .modifier(PhoneDetailCard(enabled: narrow) { if !path.isEmpty { path.removeLast() } })
+      .modifier(
+        PhoneDetailCard(enabled: narrow, watchlist: watchlistTarget) {
+          if !path.isEmpty { path.removeLast() }
+        })
       .sheet(isPresented: $showAllCast) { PhoneCastList(roles: titleItem.roles) }
       .sheet(item: $allRelated) { hub in
         PhoneRelatedGrid(library: library, hub: hub) { picked in
@@ -247,7 +250,8 @@ struct DetailView: View {
     #if os(iOS)
       if narrow {
         // The same picture as the card's art, so the colour runs on from it (KP, 2026-11-26).
-        PhoneFrostedBackground(library: library, item: titleItem, kind: .keyArt, imageURL: episodeStill)
+        // Shows keep the show's own art for every episode (KP, 2026-11-28).
+        PhoneFrostedBackground(library: library, item: titleItem, kind: .keyArt)
       } else {
         Astra.Color.bg.ignoresSafeArea()
       }
@@ -1132,8 +1136,22 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
     static let logoShare: CGFloat = 0.5
     /// How much slower than the page the card's art scrolls away (0 = with the page).
     static let artParallax: CGFloat = 0.4
-    /// The card's logo box: smaller, like the Apple TV app's (KP, 2026-11-26).
+    /// The card's logo: smaller, like the Apple TV app's (KP, 2026-11-26),
+    /// about as much area as a 230 × 96 box, never taller than `cardLogoHeight`.
+    /// Long thin logos widen instead of shrinking (KP: Inception was tiny).
     static let cardLogo = CGSize(width: 230, height: 96)
+    static let cardLogoHeight: CGFloat = 104
+    /// The widest a long logo gets (Severance at the card's full width was too much).
+    static let cardLogoWidth: CGFloat = 290
+    /// The gap between Resume and the round buttons beside it.
+    static let actionGap: CGFloat = 10
+    /// The card's corner buttons (X, My List).
+    static let cornerButton: CGFloat = 40
+    /// Keeps the corner glass dark enough for its white glyph over bright art
+    /// (Severance's white office hid the X and the eye).
+    static let cornerTint = Color.black.opacity(0.3)
+    /// The Download and My List pills under Resume.
+    static let pillHeight: CGFloat = 48
     /// The card's top corners (Plex's card, 2026-11-26).
     static let cardRadius: CGFloat = 34
     /// The X's distance from the card's top and leading edges.
@@ -1150,7 +1168,6 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
     static let logoMaxWidth: CGFloat = 360
     static let logoHeight: CGFloat = 120
     static let sectionGap: CGFloat = 26
-    static let actionColumn: CGFloat = 76
     static let actionCircle: CGFloat = 46
     static let resumeHeight: CGFloat = 48
     static let castPhoto = CGSize(width: 78, height: 62)
@@ -1189,12 +1206,13 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
         // smaller, sitting on the art just above the info.
         HeroTitle(
           library: library, item: titleItem,
-          maxWidth: min(PhoneDetail.cardLogo.width, width - PhoneDetail.margin - PhoneDetail.trailing),
-          maxHeight: PhoneDetail.cardLogo.height,
-          alignment: .bottom, kind: .officialLogo
+          maxWidth: min(PhoneDetail.cardLogoWidth, width - PhoneDetail.margin - PhoneDetail.trailing),
+          maxHeight: PhoneDetail.cardLogoHeight,
+          alignment: .bottom, kind: .officialLogo,
+          area: PhoneDetail.cardLogo.width * PhoneDetail.cardLogo.height
         )
         .frame(maxWidth: .infinity)
-        .frame(height: PhoneDetail.cardLogo.height, alignment: .bottom)
+        .frame(height: PhoneDetail.cardLogoHeight, alignment: .bottom)
         if let focus, focus.type == .episode {
           // "One Day in the Valley", then "S3 · E2 · 26m" (Plex's episode card).
           VStack(spacing: 4) {
@@ -1226,10 +1244,8 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity)
             .padding(.top, 6)
         }
-        phonePlayButton
+        phonePlayRow
           .padding(.top, 18)
-        phoneActions
-          .padding(.top, 16)
         if let summary = headerSummary, !summary.isEmpty {
           Text(summary)
             .astraFont(size: 15)
@@ -1269,9 +1285,11 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
       .background(alignment: .top) {
         ZStack {
           // KP (2026-11-09): framed so the faces end above the logo, for any title.
+          // KP (2026-11-28): always the show's high-quality art on the card,
+          // not each episode's still.
           FramedArtwork(
             library: library, item: titleItem, kind: .keyArt, zoneHeight: logoTop + 90, limitY: logoTop - 4,
-            imageURL: episodeStill, fadesTop: false)
+            fadesTop: false)
           PhoneDetail.backdropShade
         }
         .frame(width: width, height: logoTop + 90)
@@ -1309,30 +1327,29 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
       .disabled(shown.isCatalogOnly || !app.canPlay(playTarget))
     }
 
-    /// My List, Mark as Watched, Download and More: round glass with the name
-    /// under each, spread across the card (Plex's card).
-    private var phoneActions: some View {
-      HStack(alignment: .top, spacing: 0) {
-        if let target = watchlistTarget {
-          PhoneWatchlistColumn(item: target).frame(maxWidth: .infinity)
-        }
-        if !shown.isCatalogOnly, shown.type == .movie || playTarget.type == .episode {
-          PhoneWatchedColumn(library: library, item: playTarget).frame(maxWidth: .infinity)
-        }
-        if shown.type != .collection, !shown.isCatalogOnly {
-          DownloadButton(item: shown, labeled: true).frame(maxWidth: .infinity)
-        }
-        if !shown.isCatalogOnly {
-          Menu {
-            ItemMenuItems(library: library, item: playTarget, onDetails: true)
-          } label: {
-            PhoneActionLabel(title: "More") { Image(systemName: "ellipsis") }
+    /// Resume across the card, then Download (left) and Watched (right) as
+    /// two glass pills under it; My List is the bookmark in the card's
+    /// top-right corner (KP, 2026-11-28/29).
+    private var phonePlayRow: some View {
+      VStack(spacing: PhoneDetail.actionGap) {
+        phonePlayButton
+        let download = shown.type != .collection && !shown.isCatalogOnly
+        if download || showsWatchedToggle {
+          HStack(spacing: PhoneDetail.actionGap) {
+            if download {
+              DownloadButton(item: shown, pill: true)
+            }
+            if showsWatchedToggle {
+              PhoneWatchedColumn(library: library, item: playTarget)
+            }
           }
-          .menuIndicator(.hidden)
-          .buttonStyle(PhoneActionButtonStyle())
-          .frame(maxWidth: .infinity)
         }
       }
+    }
+
+    /// Movies and episodes can be marked watched from the card's eye.
+    private var showsWatchedToggle: Bool {
+      !shown.isCatalogOnly && (shown.type == .movie || playTarget.type == .episode)
     }
 
     var phoneCastRow: some View {
@@ -1406,9 +1423,12 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
 
   /// iPhone Details as a card (KP, 2026-11-26, like Plex): the page is
   /// clipped to a card whose rounded top sits just under the status bar, with
-  /// a round glass X at its top left that goes back to the previous page.
+  /// a round glass X at its top left that goes back to the previous page,
+  /// and Download at its top right.
   struct PhoneDetailCard: ViewModifier {
     var enabled: Bool
+    /// The title the top-right bookmark adds to My List (KP, 2026-11-29), if any.
+    var watchlist: PlexMetadata? = nil
     var close: () -> Void
 
     @State private var topInset: CGFloat = Self.windowTopInset
@@ -1428,9 +1448,15 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
             Button(action: close) {
               Image(systemName: "xmark")
             }
-            .astraIconButton(size: 40, variant: .clear)
+            .astraIconButton(size: PhoneDetail.cornerButton, variant: .clear, tint: PhoneDetail.cornerTint)
             .accessibilityLabel("Close")
             .padding(PhoneDetail.closeInset)
+          }
+          .overlay(alignment: .topTrailing) {
+            if let watchlist {
+              PhoneWatchlistColumn(item: watchlist)
+                .padding(PhoneDetail.closeInset)
+            }
           }
           .clipShape(card)
           .overlay(card.stroke(Astra.Color.hairline).allowsHitTesting(false))
@@ -1563,29 +1589,45 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
     }
   }
 
-  /// A round glass icon with its name under it (KP, 2026-11-26: like Plex's
-  /// card; replaces the 2026-11-09 icon-only circles).
+  /// A round glass icon, no label (KP, 2026-11-26: "dont label those
+  /// buttons"); the name is still read out by VoiceOver.
   struct PhoneActionLabel<Icon: View>: View {
     var title: String
     @ViewBuilder var icon: Icon
 
     var body: some View {
-      VStack(spacing: 7) {
-        icon
-          .font(.system(size: 18, weight: .semibold))
-          .foregroundStyle(Astra.Color.ink)
-          .frame(width: PhoneDetail.actionCircle, height: PhoneDetail.actionCircle)
-          .astraGlass(in: Circle(), variant: .regular, interactive: true)
-          .astraGlassEdge(Circle(), strength: 0.6)
+      icon
+        .font(.system(size: 18, weight: .semibold))
+        .foregroundStyle(Astra.Color.ink)
+        .frame(width: PhoneDetail.actionCircle, height: PhoneDetail.actionCircle)
+        .astraGlass(in: Circle(), variant: .regular, interactive: true)
+        .astraGlassEdge(Circle(), strength: 0.6)
+        .contentShape(Circle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+    }
+  }
+
+  /// A wide glass pill: icon and a short name side by side (KP, 2026-11-28:
+  /// "make the pills bigger not just circles"). Shares its row equally.
+  struct PhonePillLabel<Icon: View>: View {
+    var title: String
+    @ViewBuilder var icon: Icon
+
+    var body: some View {
+      HStack(spacing: 8) {
+        icon.font(.system(size: 17, weight: .semibold))
         Text(title)
-          .astraFont(size: 11.5, weight: .medium)
-          .foregroundStyle(Astra.Color.muted)
-          .multilineTextAlignment(.center)
-          .lineLimit(2)
-          .fixedSize(horizontal: false, vertical: true)
+          .astraFont(size: 15, weight: .semibold)
+          .lineLimit(1)
+          .minimumScaleFactor(0.8)
       }
-      .frame(width: PhoneDetail.actionColumn)
-      .contentShape(Rectangle())
+      .foregroundStyle(Astra.Color.ink)
+      .frame(maxWidth: .infinity)
+      .frame(height: PhoneDetail.pillHeight)
+      .astraGlass(in: Capsule(), variant: .regular, interactive: true)
+      .astraGlassEdge(Capsule(), strength: 0.6)
+      .contentShape(Capsule())
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(title)
     }
@@ -1609,11 +1651,9 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
       Button {
         Task { await app.toggleWatchlist(item) }
       } label: {
-        PhoneActionLabel(title: on ? "On My List" : "My List") {
-          Image(systemName: on ? "bookmark.fill" : "bookmark").contentTransition(.symbolEffect(.replace))
-        }
+        Image(systemName: on ? "bookmark.fill" : "bookmark").contentTransition(.symbolEffect(.replace))
       }
-      .buttonStyle(PhoneActionButtonStyle())
+      .astraIconButton(size: PhoneDetail.cornerButton, variant: .clear, tint: PhoneDetail.cornerTint)
       .sensoryFeedback(.success, trigger: on)
       .accessibilityLabel(on ? "Remove from My List" : "Add to My List")
       .task { await app.loadWatchlistIfNeeded() }
@@ -1638,7 +1678,8 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
     }
   }
 
-  /// Mark as Watched / Watched: a tick in a ring, filled once watched; flips at once.
+  /// Mark Watched / Watched: an eye pill beside Download, filled once watched;
+  /// flips at once (KP, 2026-11-29).
   struct PhoneWatchedColumn: View {
     var library: LibraryStore
     var item: PlexMetadata
@@ -1648,9 +1689,8 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
       Button {
         Task { await library.setWatched(item, watched: !on) }
       } label: {
-        PhoneActionLabel(title: on ? "Watched" : "Mark as Watched") {
-          Image(systemName: on ? "checkmark.circle.fill" : "checkmark.circle")
-            .contentTransition(.symbolEffect(.replace))
+        PhonePillLabel(title: on ? "Watched" : "Mark Watched") {
+          Image(systemName: on ? "eye.fill" : "eye").contentTransition(.symbolEffect(.replace))
         }
       }
       .buttonStyle(PhoneActionButtonStyle())
