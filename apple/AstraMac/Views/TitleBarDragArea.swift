@@ -6,7 +6,7 @@ import SwiftUI
 /// where it used to be, so SwiftUI swallowed every click there. Put this behind
 /// the top bar: the buttons still take their clicks, the gaps between them
 /// move the window, and a double-click zooms it as a title bar would.
-struct WindowDragArea: NSViewRepresentable {
+struct TitleBarDragArea: NSViewRepresentable {
   func makeNSView(context: Context) -> DragView { DragView() }
   func updateNSView(_ view: DragView, context: Context) {}
 

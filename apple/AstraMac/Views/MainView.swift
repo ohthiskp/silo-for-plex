@@ -141,7 +141,7 @@ struct MainView: View {
       }
       .padding(.top, Astra.Sidebar.barTop)
       // The gaps in and above the bar move the window (KP, 2026-11-30).
-      .background(WindowDragArea())
+      .background(TitleBarDragArea())
       .ignoresSafeArea(edges: .top)
     }
   }
