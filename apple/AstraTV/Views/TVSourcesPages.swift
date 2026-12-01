@@ -134,7 +134,7 @@ struct TVCodeSignInPage: View {
           ProgressView().padding(.top, 40)
         }
       }
-      if let code, let qr = TVQRCode.image((code.verificationURLComplete ?? code.verificationURL).absoluteString) {
+      if let code, let qr = SourceQRCode.image((code.verificationURLComplete ?? code.verificationURL).absoluteString) {
         qr
           .resizable()
           .frame(width: 440, height: 440)
@@ -171,7 +171,7 @@ struct TVCodeSignInPage: View {
   }
 }
 
-enum TVQRCode {
+enum SourceQRCode {
   static func image(_ text: String) -> Image? {
     let filter = CIFilter.qrCodeGenerator()
     filter.message = Data(text.utf8)
