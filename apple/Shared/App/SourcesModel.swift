@@ -46,7 +46,8 @@ final class SourcesModel {
   init(info: PlexClientInfo, store: SourceStore = SourceStore()) {
     self.info = info
     self.store = store
-    configs = Demo.isOn ? [] : store.load()
+    configs = Demo.isOn ? Self.demoConfigs : store.load()
+    if Demo.isOn { status["demodbx1"] = .working("Found 238 files, 92 matched") }
     #if canImport(Network)
       fileServer = LoopbackFileServer { [weak self] source, path in
         guard let self else { throw SourceError.unreachable }
@@ -281,12 +282,17 @@ final class SourcesModel {
 
   /// An added file source's shares: SMB shares, My Drive and shared drives, or the one drive.
   func roots(_ id: String) async throws -> [ShareRoot] {
-    try await provider(id).roots()
+    if Demo.isOn { return [ShareRoot(id: "", title: "My Drive"), ShareRoot(id: "demofam", title: "Family Media")] }
+    return try await provider(id).roots()
   }
 
   /// The folders inside `path` of an added file source, for picking a library folder.
   func folders(in id: String, share: String, path: String) async throws -> [String] {
-    try await Self.folderPaths(in: provider(id).share(share), path: path)
+    if Demo.isOn {
+      guard path.isEmpty else { return [] }
+      return share.isEmpty ? ["Movies", "TV", "4K Remux", "Home Videos", "Documents"] : ["Kids Movies", "Cartoons"]
+    }
+    return try await Self.folderPaths(in: provider(id).share(share), path: path)
   }
 
   private static func folderPaths(in share: any FileShare, path: String) async throws -> [String] {
@@ -402,7 +408,94 @@ final class SourcesModel {
     }
   }
 
-  func isScanning(_ id: String) -> Bool { scans[id] != nil }
+  func isScanning(_ id: String) -> Bool { scans[id] != nil || (Demo.isOn && status[id] != nil && status[id] != .ready) }
+
+  // MARK: - What a source holds
+
+  /// A file source's titles: matched movies and shows, names TMDB had no
+  /// answer for, each folder's title count and when it was last read.
+  func summary(_ id: String) -> SourceSummary {
+    if Demo.isOn { return Self.demoSummary(id) }
+    guard let config = configs.first(where: { $0.id == id }), config.kind.isFileSource else { return SourceSummary() }
+    let index = shareState(id).index
+    var movies = Set<String>()
+    var shows = Set<String>()
+    var unmatched = Set<String>()
+    var perFolder: [String: Set<String>] = [:]
+    for file in index.files {
+      let key = file.name.matchKey
+      guard index.titles[key] != nil else {
+        unmatched.insert(key)
+        continue
+      }
+      if file.name.kind == .movie { movies.insert(key) } else { shows.insert(key) }
+      perFolder[file.folder, default: []].insert(key)
+    }
+    return SourceSummary(
+      movies: movies.count, shows: shows.count, unmatched: unmatched.count,
+      scannedAt: index.scannedAt.values.max(), titles: perFolder.mapValues(\.count))
+  }
+
+  /// "Connected · 412 titles", "Found 238 files", the last error, or "Off": the line under a source's name.
+  func line(for config: SourceConfig) -> String {
+    guard config.enabled else { return "Off" }
+    switch status[config.id] {
+    case .working(let text): return text
+    case .failed(let text): return text
+    default: break
+    }
+    if config.kind.isMediaServer {
+      let count = config.libraries.count
+      return "\(config.kind.title) · \(count == 1 ? "1 library" : "\(count) libraries")"
+    }
+    let summary = summary(config.id)
+    let folders = config.folders.count == 1 ? "1 folder" : "\(config.folders.count) folders"
+    guard summary.total > 0 else { return config.folders.isEmpty ? "No folders yet" : folders }
+    var text = "\(folders) · \(summary.total) titles"
+    if let scanned = summary.scannedAt { text += " · " + SourceSummary.ago(scanned) }
+    return text
+  }
+
+  /// Health of a source for its dot: fine, busy, or needs attention.
+  func health(_ config: SourceConfig) -> SourceHealth {
+    guard config.enabled else { return .off }
+    switch status[config.id] {
+    case .working: return .working
+    case .failed: return .failed
+    default: return .ready
+    }
+  }
+
+  // MARK: - Demo (CI screenshots)
+
+  private static let demoConfigs: [SourceConfig] = [
+    SourceConfig(
+      id: "demogd1", kind: .googleDrive, name: "Google Drive", address: "Demo", username: "",
+      folders: [
+        SourceFolder(id: "demof1", share: "", path: "Movies", content: .movies, title: "Movies"),
+        SourceFolder(id: "demof2", share: "", path: "TV", content: .shows, title: "TV"),
+        SourceFolder(id: "demof3", share: "", path: "4K Remux", content: .movies, title: "4K Remux"),
+      ]),
+    SourceConfig(
+      id: "demodbx1", kind: .dropbox, name: "Dropbox", address: "Demo",
+      folders: [SourceFolder(id: "demof4", share: "", path: "Movies", content: .movies, title: "Movies")]),
+    SourceConfig(
+      id: "demosmb1", kind: .smb, name: "Living Room NAS", address: "nas.local",
+      folders: [SourceFolder(id: "demof5", share: "Media", path: "Movies", content: .movies, title: "Movies on NAS")]),
+  ]
+
+  private static func demoSummary(_ id: String) -> SourceSummary {
+    switch id {
+    case "demogd1":
+      SourceSummary(
+        movies: 318, shows: 94, unmatched: 6, scannedAt: Date().addingTimeInterval(-7200),
+        titles: ["demof1": 184, "demof2": 94, "demof3": 62])
+    case "demosmb1":
+      SourceSummary(movies: 140, shows: 0, unmatched: 2, scannedAt: Date().addingTimeInterval(-90000), titles: ["demof5": 140])
+    default:
+      SourceSummary(movies: 92, shows: 0, unmatched: 0, scannedAt: nil, titles: ["demof4": 92])
+    }
+  }
 
   // MARK: - File access
 
@@ -465,6 +558,32 @@ final class SourcesModel {
   private func saveSecret(_ value: String, for id: String) {
     if value.isEmpty { keychain(id).clear() } else { keychain(id).save(value) }
   }
+}
+
+/// What a file source holds, for its page and row.
+struct SourceSummary: Equatable {
+  var movies = 0
+  var shows = 0
+  var unmatched = 0
+  var scannedAt: Date?
+  /// Folder id → matched titles in it.
+  var titles: [String: Int] = [:]
+
+  var total: Int { movies + shows }
+
+  /// "scanned 2h ago", "scanned just now".
+  static func ago(_ date: Date) -> String {
+    let seconds = Date().timeIntervalSince(date)
+    if seconds < 90 { return "scanned just now" }
+    let formatter = RelativeDateTimeFormatter()
+    formatter.unitsStyle = .abbreviated
+    return "scanned " + formatter.localizedString(for: date, relativeTo: Date())
+  }
+}
+
+/// The dot beside a source's name.
+enum SourceHealth {
+  case ready, working, failed, off
 }
 
 /// An SMB server and sign-in being set up, before it's saved as a source.

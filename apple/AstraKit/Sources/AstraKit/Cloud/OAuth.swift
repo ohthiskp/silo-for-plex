@@ -135,6 +135,18 @@ public struct DeviceCode: Sendable, Hashable, Codable {
   /// Seconds between polls.
   public var interval: Int
   public var expiresAt: Date
+
+  public init(
+    userCode: String, verificationURL: URL, verificationURLComplete: URL? = nil, deviceCode: String, interval: Int,
+    expiresAt: Date
+  ) {
+    self.userCode = userCode
+    self.verificationURL = verificationURL
+    self.verificationURLComplete = verificationURLComplete
+    self.deviceCode = deviceCode
+    self.interval = interval
+    self.expiresAt = expiresAt
+  }
 }
 
 public enum DevicePoll: Sendable, Equatable {

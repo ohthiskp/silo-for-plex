@@ -86,6 +86,7 @@ struct TVSettingsPage: View {
       case .playback: TVPlaybackPane()
       case .subtitles: TVSubtitlesPane()
       case .library: TVLibraryPane()
+      case .sources: TVSourcesPane()
       case .about: TVAboutPane()
       }
     }
@@ -98,7 +99,7 @@ struct TVSettingsPage: View {
 }
 
 enum TVSettingsCategory: String, CaseIterable, Identifiable {
-  case appearance, playback, subtitles, library, about
+  case appearance, playback, subtitles, library, sources, about
 
   var id: String { rawValue }
 
@@ -108,6 +109,7 @@ enum TVSettingsCategory: String, CaseIterable, Identifiable {
     case .playback: "Playback"
     case .subtitles: "Subtitles"
     case .library: "Library"
+    case .sources: "Sources"
     case .about: "About"
     }
   }
@@ -634,6 +636,44 @@ private struct TVLibraryPane: View {
     libraryQuality == .hd
       ? "One copy of each title, in HD. 4K libraries are hidden on this Apple TV."
       : "One copy of each title: the 4K one when there is one, otherwise HD."
+  }
+}
+
+// MARK: - Sources
+
+/// Your Plex server and every added source; Add Source opens the grid (KP's mockup, 2026-12-01).
+private struct TVSourcesPane: View {
+  @Environment(AppModel.self) private var app
+
+  var body: some View {
+    TVSettingsCard(footer: "Everything from every source shows up together in Home and Library. Astra always plays the original file.") {
+      TVSettingLine(title: app.server?.serverName ?? "Plex") {
+        Text("Plex").font(.system(size: 25)).opacity(0.6)
+      }
+      .foregroundStyle(Astra.Color.ink)
+      .padding(.horizontal, 30)
+      .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
+      ForEach(app.sources.configs) { config in
+        NavigationLink {
+          TVSourceDetailPage(id: config.id)
+        } label: {
+          HStack(spacing: 22) {
+            SourceLogo(kind: config.kind, size: 40)
+            TVSettingLine(title: config.name) {
+              Text(app.sources.line(for: config)).font(.system(size: 25)).opacity(0.6).lineLimit(1)
+              TVChevron()
+            }
+          }
+        }
+        .buttonStyle(TVSettingRowStyle())
+      }
+      NavigationLink {
+        TVAddSourcePage()
+      } label: {
+        TVSettingLine(title: "Add Source") { TVChevron() }
+      }
+      .buttonStyle(TVSettingRowStyle())
+    }
   }
 }
 
