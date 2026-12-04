@@ -140,6 +140,8 @@ struct MainView: View {
         if item == .home, library.selectedService != nil { library.select(nil) }
       }
       .padding(.top, Astra.Sidebar.barTop)
+      // The gaps in and above the bar move the window (KP, 2026-11-30).
+      .background(TitleBarDragArea())
       .ignoresSafeArea(edges: .top)
     }
   }
