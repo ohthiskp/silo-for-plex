@@ -34,6 +34,9 @@ import SwiftUI
           }
           PhoneServerCard()
           PhoneCard {
+            PhoneLinkRow(title: "Sources", value: sourcesValue) { SourcesPage() }
+          }
+          PhoneCard {
             PhoneLinkRow(title: "Appearance", value: AstraAppearance.shared.appTheme.title) { PhoneAppearancePage() }
             PhoneLinkRow(title: "Playback", value: "\(quality.title) · Next Episode \(nextEpisode ? "on" : "off")") {
               PhonePlaybackPage()
@@ -74,6 +77,12 @@ import SwiftUI
     }
 
     private var downloadsValue: String { phoneDownloadsSummary(app) }
+
+    /// "Plex + 3 more": the Plex server and every added source.
+    private var sourcesValue: String {
+      let count = app.sources.configs.count
+      return count == 0 ? "Plex" : "Plex + \(count) more"
+    }
   }
 
   /// "None", or "3 · 4.2 GB": the saved-titles summary on the root and the Downloads page.
@@ -86,6 +95,8 @@ import SwiftUI
   /// The pages Settings opens; also the CI screenshot names.
   enum PhoneSettingsDestination: String, Identifiable, Hashable {
     case appearance, playback, subtitles, library, downloads, server
+    // Sources (CI screenshots): the list, Add Source, a cloud drive's page, its folder picker.
+    case sources, addsource, sourcedetail, sourcefolders
 
     var id: String { rawValue }
 
@@ -97,6 +108,10 @@ import SwiftUI
       case .library: PhoneLibraryPage()
       case .downloads: PhoneDownloadsPage()
       case .server: PhoneServerPage()
+      case .sources: SourcesPage()
+      case .addsource: AddSourcePage()
+      case .sourcedetail: SourceDetailPage(id: "demogd1")
+      case .sourcefolders: FolderPickerDemoPage()
       }
     }
   }

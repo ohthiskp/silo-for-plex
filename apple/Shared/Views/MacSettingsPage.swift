@@ -76,6 +76,8 @@ import SwiftUI
         case .library:
           LibraryBlock()
           DownloadsBlock()
+        case .sources:
+          MacSourcesPane()
         case .updates:
           UpdatesBlock()
           SettingsFooter()
@@ -85,7 +87,7 @@ import SwiftUI
   }
 
   enum MacSettingsCategory: String, CaseIterable, Identifiable {
-    case appearance, playback, subtitles, library, updates
+    case appearance, playback, subtitles, library, sources, updates
 
     var id: String { rawValue }
 
@@ -95,6 +97,7 @@ import SwiftUI
       case .playback: "Playback"
       case .subtitles: "Subtitles"
       case .library: "Library"
+      case .sources: "Sources"
       case .updates: "Updates and About"
       }
     }

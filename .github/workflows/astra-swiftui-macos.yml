@@ -227,6 +227,7 @@ jobs:
           nav mac-nav-details 30 -AstraDemoTab home -AstraDemoOpen 101
           nav mac-nav-settings-playback 30 -AstraDemoTab settings -AstraDemoSettings playback
           nav mac-nav-settings-updates 30 -AstraDemoTab settings -AstraDemoSettings updates
+          nav mac-nav-settings-sources 30 -AstraDemoTab settings -AstraDemoSettings sources
           # KP (2026-11-25): the launch logo centred; the player inside the app window,
           # with its title card held up; Modern Family's episode stills, server's then TMDB's.
           nav mac-loading 20 -AstraDemoLoading YES

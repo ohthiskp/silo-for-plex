@@ -306,16 +306,16 @@ final class RemoteNavigationTests: XCTestCase {
     press(.right)
     let option = focusedElement.label
     print("ASTRA-SETTINGS right ->", option)
-    XCTAssertFalse(["Appearance", "Playback", "Subtitles", "Library", "About", "Settings", ""].contains(option),
+    XCTAssertFalse(["Appearance", "Playback", "Subtitles", "Library", "Sources", "About", "Settings", ""].contains(option),
       "Right from the list didn't reach the settings themselves")
     press(.down)
     shot("settings-moved-down")
     print("ASTRA-SETTINGS down ->", focusedElement.label)
     // Left goes back to the list, and Up from its top reaches the server band.
     press(.left)
-    let categories = ["Appearance", "Playback", "Subtitles", "Library", "About"]
+    let categories = ["Appearance", "Playback", "Subtitles", "Library", "Sources", "About"]
     XCTAssertTrue(categories.contains(focusedElement.label), "Left from the options didn't go back to the list")
-    for _ in 0..<5 where categories.contains(focusedElement.label) { press(.up) }
+    for _ in 0..<7 where categories.contains(focusedElement.label) { press(.up) }
     let band = focusedElement.label
     print("ASTRA-SETTINGS up ->", band)
     XCTAssertTrue(["Change Server", "Index Now"].contains(band), "Up from the list didn't reach the server band")
