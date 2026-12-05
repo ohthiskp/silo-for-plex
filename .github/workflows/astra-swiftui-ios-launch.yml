@@ -99,6 +99,12 @@ jobs:
           # The launch screen, held up (its logo must sit in the middle of the screen).
           shot loading -AstraDemoLoading YES
           shot home-rows -AstraDemoScroll 640
+          # Profiles (KP, 2026-12-05): the face top left, Who's watching?, the PIN pad.
+          shot profiles-home -AstraDemoProfiles home
+          shot profiles-picker -AstraDemoProfiles picker
+          shot profiles-pin -AstraDemoProfiles pin
+          shot profiles-bubble -AstraDemoProfiles bubble
+          shot profiles-edit -AstraDemoProfiles edit
           shot search -AstraDemoTab search
           shot search-dune -AstraDemoTab search -AstraDemoQuery dune
           shot libraries -AstraDemoTab libraries

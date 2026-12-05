@@ -221,9 +221,13 @@ struct HomeView: View {
     #if os(iOS)
       // KP's mockup (2026-11-09): only the streaming pills up top, right under
       // the Dynamic Island; the Watchlist lives in Library.
-      VStack(alignment: .leading, spacing: 0) {
+      // KP (2026-12-05): the profile face at the top left, then the pills.
+      HStack(spacing: 10) {
+        ProfileButton(size: 40)
         if library.tmdb != nil {
           ServicePill(library: library)
+        } else {
+          Spacer()
         }
       }
       .padding(.top, Astra.Spacing.s)

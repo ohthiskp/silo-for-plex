@@ -265,6 +265,13 @@ struct MacTopBar: View {
         item(.watchlist)
       }
 
+      // KP (2026-12-05): the profile face at the top left, past the window buttons.
+      HStack {
+        ProfileButton(size: 36)
+        Spacer()
+      }
+      .padding(.leading, 84)
+
       HStack(spacing: 10) {
         Spacer()
         round(.downloads, count: app.downloads.jobs.count)

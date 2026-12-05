@@ -31,6 +31,13 @@ struct AstraMacApp: App {
       CommandGroup(after: .appInfo) {
         Button("Check for Updates…") { updater.checkForUpdates() }
       }
+      CommandMenu("Profile") {
+        Button("Show Who's Watching") { app.profiles.showPicker = true }
+          .keyboardShortcut("p", modifiers: [.command, .shift])
+          .disabled(app.phase != .ready || app.profiles.users.isEmpty)
+        Button("Edit Profiles…") { app.profiles.showEditor = true }
+          .disabled(app.phase != .ready || app.profiles.users.isEmpty)
+      }
       CommandMenu("Playback") {
         Button("Play/Pause") { if !TextKey.space.sendToTextField() { app.player.togglePause() } }
           .keyboardShortcut(.space, modifiers: [])

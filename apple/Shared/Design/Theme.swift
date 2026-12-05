@@ -325,6 +325,11 @@ struct ThemePalette {
     accentHex == AccentPreset.white.hex ? SwiftUI.Color(hex: 0x636366) : accent
   }
 
+  /// Profiles: another profile's saved theme was put back (ProfileSettings).
+  func reload() {
+    appTheme = defaults.string(forKey: Self.themeKey).flatMap(AppTheme.init(rawValue:)) ?? .frosted
+  }
+
   func setTheme(_ theme: AppTheme) {
     appTheme = theme
     if theme == .frosted {

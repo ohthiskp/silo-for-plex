@@ -67,6 +67,8 @@ struct MainView: View {
   @FocusState private var barFocus: TVTab?
   /// Down on the bar: the open page takes focus (see `tvFocusPage`).
   @State private var pageFocus = 0
+  /// The profile switcher hangs from the face at the top left (KP, 2026-12-05).
+  @State private var showProfiles = false
 
   private var atRoot: Bool { (paths[tab] ?? []).isEmpty }
   private var barShown: Bool { atRoot && (!scrolledDown || barFocus != nil) }
@@ -82,7 +84,7 @@ struct MainView: View {
       ForEach(TVTab.allCases) { item in
         stack(item)
           .opacity(item == tab ? 1 : 0)
-          .disabled(item != tab)
+          .disabled(item != tab || showProfiles)
           .accessibilityHidden(item != tab)
       }
 
@@ -93,10 +95,25 @@ struct MainView: View {
           .ignoresSafeArea()
           .allowsHitTesting(false)
           .opacity(barShown ? 1 : 0)
-        TVTopBar(tab: $tab, focus: $barFocus) { pageFocus += 1 }
+        TVTopBar(tab: $tab, focus: $barFocus, down: { pageFocus += 1 }, openProfiles: { showProfiles = true })
           .opacity(barShown ? 1 : 0)
+          .disabled(showProfiles)
+      }
+
+      if showProfiles {
+        Color.black.opacity(0.4)
+          .ignoresSafeArea()
+          .transition(.opacity)
+        ProfileSwitcherPanel { showProfiles = false }
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+          .padding(.leading, TVLayout.leading - 30)
+          .padding(.top, TVLayout.barHeight + 6)
+          .focusSection()
+          .onExitCommand { showProfiles = false }
+          .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .topLeading)))
       }
     }
+    .animation(.snappy(duration: 0.3), value: showProfiles)
     .animation(.easeInOut(duration: 0.25), value: barShown)
     .onChange(of: tab) { scrolledDown = false }
     // While the player is up, nothing under it can take focus, so the remote
@@ -172,6 +189,8 @@ private struct TVTopBar: View {
   var focus: FocusState<TVTab?>.Binding
   /// Down was pressed on the bar.
   var down: () -> Void = {}
+  /// The profile face at the top left was clicked.
+  var openProfiles: () -> Void = {}
   /// One white focus pill and one glass pill for the open page, each
   /// sliding from item to item (KP: "make the navigation from button to
   /// button seamless").
@@ -190,6 +209,11 @@ private struct TVTopBar: View {
               .font(.system(size: 29, weight: .semibold))
           }
         }
+      }
+      // KP (2026-12-05): the profile face at the top left.
+      HStack {
+        TVProfileFace(action: openProfiles)
+        Spacer()
       }
       HStack {
         Spacer()
@@ -375,5 +399,21 @@ struct TVQRCode: View {
     filter.correctionLevel = "M"
     guard let output = filter.outputImage else { return nil }
     return CIContext().createCGImage(output, from: output.extent)
+  }
+}
+
+/// The profile face in the TV's top bar: lifts with a white ring when focused.
+private struct TVProfileFace: View {
+  @Environment(AppModel.self) private var app
+  var action: () -> Void
+
+  var body: some View {
+    if let user = app.profiles.current {
+      Button(action: action) {
+        ProfileFace(user: user, size: 58).padding(4)
+      }
+      .buttonStyle(ProfileFaceButtonStyle())
+      .accessibilityLabel("\(app.profiles.name(user)), switch profile")
+    }
   }
 }

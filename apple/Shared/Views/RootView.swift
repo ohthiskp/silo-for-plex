@@ -135,6 +135,7 @@ struct RootView: View {
       ServerPickerView(servers: servers)
     case .ready:
       if let library = app.library {
+        Group {
         // A new server session starts with fresh pages: nothing from the
         // old server (its section keys, rows or scroll state) carries over.
         MainView(library: library)
@@ -153,6 +154,10 @@ struct RootView: View {
               ServerSwitchSheet(state: state).environment(app).preferredColorScheme(.dark).tint(.white)
             }
           }
+        }
+        // Profiles (KP, 2026-12-05): outside MainView's identity, so
+        // switching profile (a new library) doesn't close it mid-switch.
+        .modifier(ProfilePresenter(library: library))
       }
     case .failed(let message):
       ErrorView(message: message)

@@ -43,23 +43,32 @@ final class AppModel {
   let downloads = DownloadStore()
   /// Jellyfin, Emby, SMB, WebDAV and cloud-drive sources next to Plex (the engine; KP designs its screens).
   let sources: SourcesModel
+  /// Profiles (KP, 2026-12-05): the people in the Plex Home and who's watching.
+  let profiles = ProfilesModel()
 
   let info: PlexClientInfo
   private let account: PlexAccountClient
+  private let home: PlexHomeClient
   private let connector: ServerConnector
   /// Each connection attempt's identity; a slower, older attempt never wins.
   private var connectGeneration = Generation()
   private let tokens: TokenStore
   /// The last server's own access token, for opening it at launch with no wait.
   private let serverTokens: TokenStore
+  /// The profile in use's plex.tv token (absent: the account that signed in).
+  private let profileTokens: TokenStore
+  /// The token Astra talks to Plex with: the profile in use's.
   private var accountToken: String?
+  /// The account that signed in (the Plex Home's owner): switches profiles and adds them.
+  private var ownerToken: String?
   private var signInTask: Task<Void, Never>?
 
   private static let serverKey = "astra.plex.serverIdentifier"
 
   init(
     tokens: TokenStore = KeychainTokenStore(),
-    serverTokens: TokenStore = KeychainTokenStore(account: "server-token")
+    serverTokens: TokenStore = KeychainTokenStore(account: "server-token"),
+    profileTokens: TokenStore = KeychainTokenStore(account: "profile-token")
   ) {
     let bundle = Bundle.main
     let os = ProcessInfo.processInfo.operatingSystemVersion
@@ -86,10 +95,12 @@ final class AppModel {
       clientIdentifier: PlexClientInfo.persistentIdentifier()
     )
     account = PlexAccountClient(info: info)
+    home = PlexHomeClient(info: info)
     connector = ServerConnector(info: info)
     sources = SourcesModel(info: info)
     self.tokens = tokens
     self.serverTokens = serverTokens
+    self.profileTokens = profileTokens
     player.playNext = { [weak self] next in self?.playEpisode(next) }
     // A source added, removed or re-read: the library is rebuilt with it.
     sources.onChange = { [weak self] in
@@ -124,11 +135,15 @@ final class AppModel {
       }
       return
     }
-    guard let token = tokens.load() else {
+    guard let owner = tokens.load() else {
       phase = .signedOut
       return
     }
+    ownerToken = owner
+    // The last profile used comes back (its saved index and rows too).
+    let token = profileTokens.load() ?? owner
     accountToken = token
+    LibraryStore.profileTag = ProfilesModel.savedStorageTag
     // Astra (KP: "Plex and Infuse open immediately"): the last server that
     // worked opens at once, with Home from its saved copies; plex.tv and the
     // address are checked behind it, and only a failure reconnects.
@@ -185,6 +200,10 @@ final class AppModel {
         let token = try await account.waitForToken(pin)
         // A failed save (logged by the store) only means signing in again next launch.
         tokens.save(token)
+        profileTokens.clear()
+        profiles.signedOut()
+        LibraryStore.profileTag = ""
+        ownerToken = token
         accountToken = token
         await loadServers(token: token, autoSelect: true)
       } catch {
@@ -221,9 +240,13 @@ final class AppModel {
     downloads.attach(nil, serverID: nil)
     tokens.clear()
     serverTokens.clear()
+    profileTokens.clear()
+    profiles.signedOut()
+    LibraryStore.profileTag = ""
     SavedConnection.clear()
     UserDefaults.standard.removeObject(forKey: Self.serverKey)
     accountToken = nil
+    ownerToken = nil
     server = nil
     serverID = nil
     library = nil
@@ -385,6 +408,147 @@ final class AppModel {
     // The old server's requests stop; anything still in flight is ignored.
     old?.close()
     Task { await store.loadHome() }
+    Task { await refreshProfiles() }
+  }
+
+  // MARK: - Profiles (KP, 2026-12-05)
+
+  /// Reads the Plex Home, then asks "Who's watching?" if this launch hasn't yet.
+  func refreshProfiles() async {
+    if let token = ownerToken ?? accountToken {
+      await profiles.refresh(using: home, token: token)
+    }
+    profiles.askIfNeeded()
+  }
+
+  /// Switches to `user`: a PIN first if they have one, then Astra reconnects
+  /// to the same server as them, so Home, Continue Watching, watched marks
+  /// and the Watchlist are theirs. Returns whether it worked.
+  @discardableResult
+  func chooseProfile(_ user: PlexHomeUser, pin: String? = nil) async -> Bool {
+    profiles.error = nil
+    if user.protected, pin == nil {
+      profiles.pinFor = user
+      return false
+    }
+    let current = profiles.current
+    if Demo.isOn {
+      profiles.didSwitch(to: user)
+      closeProfileScreens()
+      return true
+    }
+    if user.id == current?.id, !user.protected {
+      closeProfileScreens()
+      return true
+    }
+    guard let owner = ownerToken ?? accountToken else { return false }
+    profiles.setSwitching(user.id)
+    defer { profiles.setSwitching(nil) }
+    do {
+      let userToken = try await home.switchTo(user, pin: pin, token: owner)
+      if user.id == current?.id {
+        // Their own face, PIN checked: nothing else changes.
+        accountToken = userToken
+        profileTokens.save(userToken)
+        closeProfileScreens()
+        return true
+      }
+      // Their own token for the server, from the server list as them.
+      let servers = try await account.servers(token: userToken)
+      guard let match = servers.first(where: { $0.clientIdentifier == serverID }) ?? servers.first else {
+        throw PlexError.noReachableConnection(server?.serverName ?? "your server")
+      }
+      let attempt = connectGeneration.next()
+      let session = try await connector.connect(to: match, accountToken: userToken, generation: attempt)
+      guard connectGeneration.isCurrent(attempt) else { return false }
+      // Each profile keeps its own theme, subtitle look and languages.
+      ProfileSettings.swap(from: current?.key, to: user.key)
+      AstraAppearance.shared.reload()
+      profiles.didSwitch(to: user)
+      // The owner goes back to the token they signed in with.
+      if user.admin {
+        accountToken = owner
+        profileTokens.clear()
+      } else {
+        accountToken = userToken
+        profileTokens.save(userToken)
+      }
+      LibraryStore.profileTag = ProfilesModel.storageTag(for: user)
+      resetWatchlist()
+      player.close()
+      closeProfileScreens()
+      commit(session)
+      return true
+    } catch PlexHomeError.wrongPIN {
+      profiles.error = PlexHomeError.wrongPIN.localizedDescription
+      return false
+    } catch {
+      profiles.error = "Couldn't switch to \(profiles.name(user)). \(PlexError.describe(error))"
+      return false
+    }
+  }
+
+  private func closeProfileScreens() {
+    profiles.pinFor = nil
+    profiles.showPicker = false
+  }
+
+  /// Add Profile: a new managed profile in the Plex Home, with every library
+  /// on this server shared with it. Needs the Plex Home's owner signed in.
+  func addProfile(named name: String) async -> Bool {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return false }
+    profiles.error = nil
+    if Demo.isOn {
+      profiles.added(PlexHomeUser(id: Int.random(in: 100...999), title: trimmed, restricted: true))
+      return true
+    }
+    guard let owner = ownerToken, let serverID else { return false }
+    do {
+      let id = try await home.addProfile(name: trimmed, serverID: serverID, ownerToken: owner)
+      await profiles.refresh(using: home, token: owner)
+      profiles.added(PlexHomeUser(id: id, title: trimmed, restricted: true))
+      return true
+    } catch let error as PlexHomeError {
+      profiles.error = error.localizedDescription
+    } catch {
+      profiles.error = "Couldn't add \(trimmed). \(PlexError.describe(error))"
+    }
+    return false
+  }
+
+  /// Turns the PIN on (4 digits) or off ("") for the profile in use.
+  func setProfilePIN(_ newPIN: String, currentPIN: String?) async -> Bool {
+    guard let user = profiles.current else { return false }
+    profiles.error = nil
+    if !Demo.isOn {
+      do {
+        if user.restricted, let owner = ownerToken {
+          try await home.setPIN(newPIN, currentPIN: nil, userID: user.id, managedID: user.id, token: owner)
+        } else if let token = accountToken {
+          try await home.setPIN(newPIN, currentPIN: currentPIN, userID: user.id, token: token)
+        }
+      } catch {
+        profiles.error = (error as? PlexHomeError)?.localizedDescription
+          ?? "Couldn't change the PIN. \(PlexError.describe(error))"
+        return false
+      }
+    }
+    profiles.setProtected(!newPIN.isEmpty, for: user)
+    return true
+  }
+
+  /// Another profile's Watchlist replaces this one's (read again when shown).
+  private func resetWatchlist() {
+    watchlistRefresh?.cancel()
+    watchlistRefresh = nil
+    watchlistGeneration += 1
+    watchlistItems = nil
+    watchlistKeys = []
+    watchlistRefreshedAt = nil
+    watchlistError = nil
+    let watchlistURL = Self.watchlistURL
+    onWatchlistDisk { try? FileManager.default.removeItem(at: watchlistURL) }
   }
 
   /// Plays an item; a show or season plays its next episode.

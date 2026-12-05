@@ -101,6 +101,9 @@ jobs:
           # The same launch arguments as the iPhone check; screens the TV
           # shell doesn't have yet show its placeholder.
           shot home
+          shot profiles-home -AstraDemoProfiles home
+          shot profiles-picker -AstraDemoProfiles picker
+          shot profiles-pin -AstraDemoProfiles pin
           shot search -AstraDemoTab search
           shot libraries -AstraDemoTab libraries
           shot details-movie -AstraDemoOpen 101
