@@ -177,8 +177,7 @@ private struct ProfileFaceButtonBody: View {
 struct ProfileButton: View {
   @Environment(AppModel.self) private var app
   var size: CGFloat
-  /// CI screenshot: `-AstraDemoProfiles bubble` opens it.
-  @State private var open = Demo.isOn && UserDefaults.standard.string(forKey: "AstraDemoProfiles") == "bubble"
+  @State private var open = false
 
   var body: some View {
     if let user = app.profiles.current {
@@ -197,6 +196,13 @@ struct ProfileButton: View {
             .preferredColorScheme(.dark)
         }
       #endif
+      // CI screenshot: `-AstraDemoProfiles bubble` opens it once Home is up.
+      .task {
+        guard Demo.isOn, UserDefaults.standard.string(forKey: "AstraDemoProfiles") == "bubble",
+          (try? await Task.pause(3)) != nil
+        else { return }
+        open = true
+      }
     }
   }
 }
@@ -360,9 +366,14 @@ struct WhoIsWatchingView: View {
   @ViewBuilder private var faces: some View {
     let profiles = app.profiles
     #if os(iOS)
-      LazyVGrid(columns: [GridItem(.fixed(140)), GridItem(.fixed(140))], spacing: 36) {
-        ForEach(profiles.users) { user in face(user) }
-        face(nil)
+      // Two by two; an odd one out (often Add) sits centred on its row.
+      let all: [PlexHomeUser?] = profiles.users.map { $0 } + [nil]
+      VStack(spacing: 36) {
+        ForEach(Array(stride(from: 0, to: all.count, by: 2)), id: \.self) { start in
+          HStack(alignment: .top, spacing: 40) {
+            ForEach(start..<min(start + 2, all.count), id: \.self) { index in face(all[index]) }
+          }
+        }
       }
     #else
       HStack(alignment: .top, spacing: ProfileMetrics.pickerFace * 0.48) {
@@ -726,6 +737,7 @@ struct AddProfileView: View {
             Text("Off: Astra opens straight into the last profile used, on this device.")
           }
         }
+        .tint(Astra.Color.switchOn)
         .navigationTitle("Edit Profiles")
         .toolbar {
           ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
