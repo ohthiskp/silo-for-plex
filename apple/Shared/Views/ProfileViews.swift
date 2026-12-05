@@ -298,17 +298,19 @@ struct ProfileScreens: View {
   }
 }
 
-/// The hero's art, frosted and dimmed.
+/// The hero's art, frosted and dimmed (plain black on OLED).
 struct ProfileBackdrop: View {
+  @Environment(\.ambient) private var ambient
+
   var body: some View {
-    Color.black
-      .ignoresSafeArea()
-      .astraPageBackground()
-      .overlay { Rectangle().fill(.ultraThinMaterial).ignoresSafeArea() }
-      .overlay {
-        RadialGradient(colors: [.black.opacity(0.15), .black.opacity(0.65)], center: .center, startRadius: 0, endRadius: 900)
-          .ignoresSafeArea()
+    ZStack {
+      Color.black
+      if let ambient {
+        AmbientBackdrop(library: ambient.library, item: ambient.item)
       }
+      RadialGradient(colors: [.black.opacity(0.1), .black.opacity(0.6)], center: .center, startRadius: 0, endRadius: 900)
+    }
+    .ignoresSafeArea()
   }
 }
 
@@ -419,6 +421,10 @@ struct ProfilePINView: View {
       pad
       Button("Cancel", action: close)
         .buttonStyle(ProfileCapsuleButtonStyle())
+        #if os(macOS)
+          // The keys go to the PIN, not to this button.
+          .focusable(false)
+        #endif
         .padding(.top, 28)
       Spacer()
     }
@@ -566,7 +572,12 @@ struct ProfileCapsuleButtonStyle: ButtonStyle {
 
 private struct ProfileCapsuleBody: View {
   let configuration: ButtonStyleConfiguration
-  @Environment(\.isFocused) private var focused
+  #if os(tvOS)
+    @Environment(\.isFocused) private var focused
+  #else
+    // Only the TV draws focus; on the Mac it would whiten a button the keyboard happens to sit on.
+    private let focused = false
+  #endif
 
   var body: some View {
     configuration.label
