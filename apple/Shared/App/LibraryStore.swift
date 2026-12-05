@@ -847,9 +847,15 @@ final class LibraryStore {
   }
 
   /// One saved index per server and Library Quality ("-v2": items carry their library).
+  /// Each profile but the owner's has its own (its own watched marks).
   private var indexURL: URL {
-    LibraryIndexSnapshot.url(serverID: "\(serverID)-\(libraryQuality.rawValue)-v2", in: Self.indexFolder)
+    LibraryIndexSnapshot.url(
+      serverID: "\(serverID)\(Self.profileTag)-\(libraryQuality.rawValue)-v2", in: Self.indexFolder)
   }
+
+  /// Profiles (KP, 2026-12-05): the profile in use's tag on its saved index
+  /// and Continue Watching ("" for the Plex Home's owner). Set before a store is made.
+  static var profileTag = ""
 
   /// `items` with Library Quality applied: one copy of each title (see LibraryFilter).
   /// Uses the index for 4K copies when it is already loaded; never waits for it.
@@ -1868,7 +1874,7 @@ final class LibraryStore {
 
   /// This server's saved row (see `ContinueWatchingSnapshot`).
   private var continueURL: URL {
-    ContinueWatchingSnapshot.url(serverID: serverID, in: Self.indexFolder.deletingLastPathComponent())
+    ContinueWatchingSnapshot.url(serverID: serverID + Self.profileTag, in: Self.indexFolder.deletingLastPathComponent())
   }
 
   /// The last save; each new one waits for it, so saves land in order.

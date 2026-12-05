@@ -219,6 +219,10 @@ jobs:
             sleep 3
           }
           nav mac-nav-home 30 -AstraDemoTab home
+          nav mac-profiles-home 30 -AstraDemoTab home -AstraDemoProfiles home
+          nav mac-profiles-picker 30 -AstraDemoProfiles picker
+          nav mac-profiles-pin 30 -AstraDemoProfiles pin
+          nav mac-profiles-bubble 30 -AstraDemoTab home -AstraDemoProfiles bubble
           nav mac-nav-home-late 70 -AstraDemoTab home
           nav mac-nav-movies 30 -AstraDemoTab movies
           nav mac-nav-watchlist 30 -AstraDemoTab watchlist
