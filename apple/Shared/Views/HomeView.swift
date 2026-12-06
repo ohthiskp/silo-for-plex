@@ -2,6 +2,7 @@ import AstraKit
 import SwiftUI
 
 struct HomeView: View {
+  @Environment(AppModel.self) private var app
   var library: LibraryStore
   @Environment(\.contentLeading) private var leading
   /// The visible height of the page, measured once per resize; the hero is a share of it.
@@ -225,10 +226,11 @@ struct HomeView: View {
       // top right; the pills fade out just before the face.
       HStack(spacing: 10) {
         if library.tmdb != nil {
+          let hasFace = app.profiles.current != nil
           ServicePill(library: library)
             .mask {
               LinearGradient(
-                stops: [.init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
+                stops: [.init(color: .black, location: hasFace ? 0.9 : 1), .init(color: .clear, location: 1)],
                 startPoint: .leading, endPoint: .trailing
               )
               .padding(.vertical, -20)
@@ -240,7 +242,7 @@ struct HomeView: View {
       }
       .padding(.top, Astra.Spacing.s)
       .padding(.leading, leading)
-      .padding(.trailing, leading)
+      .padding(.trailing, app.profiles.current != nil ? leading : 0)
     #else
       HStack(spacing: Astra.Spacing.s) {
         if library.tmdb != nil {
