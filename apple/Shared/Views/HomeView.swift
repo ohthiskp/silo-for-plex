@@ -221,17 +221,26 @@ struct HomeView: View {
     #if os(iOS)
       // KP's mockup (2026-11-09): only the streaming pills up top, right under
       // the Dynamic Island; the Watchlist lives in Library.
-      // KP (2026-12-05): the profile face at the top left, then the pills.
+      // KP (2026-12-06, option A): the pills, then the profile face at the
+      // top right; the pills fade out just before the face.
       HStack(spacing: 10) {
-        ProfileButton(size: 40)
         if library.tmdb != nil {
           ServicePill(library: library)
+            .mask {
+              LinearGradient(
+                stops: [.init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
+                startPoint: .leading, endPoint: .trailing
+              )
+              .padding(.vertical, -20)
+            }
         } else {
           Spacer()
         }
+        ProfileButton(size: 40)
       }
       .padding(.top, Astra.Spacing.s)
       .padding(.leading, leading)
+      .padding(.trailing, leading)
     #else
       HStack(spacing: Astra.Spacing.s) {
         if library.tmdb != nil {
