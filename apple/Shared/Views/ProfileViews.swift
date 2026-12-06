@@ -182,13 +182,19 @@ struct ProfileButton: View {
   var body: some View {
     if let user = app.profiles.current {
       Button {
-        open.toggle()
+        #if os(iOS)
+          // KP (2026-12-05): the iPhone popover never opened from Home's top
+          // bar, so a tap goes straight to Who's Watching.
+          app.profiles.showPicker = true
+        #else
+          open.toggle()
+        #endif
       } label: {
         ProfileFace(user: user, size: size)
       }
       .buttonStyle(ProfileFaceButtonStyle())
       .accessibilityLabel("\(app.profiles.name(user)), switch profile")
-      #if !os(tvOS)
+      #if os(macOS)
         .popover(isPresented: $open, arrowEdge: .bottom) {
           ProfileSwitcherPanel { open = false }
             .environment(app)
