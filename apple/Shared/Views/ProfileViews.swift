@@ -172,7 +172,7 @@ private struct ProfileFaceButtonBody: View {
 
 // MARK: - Top-left button (iPhone and Mac; Apple TV has its own in the top bar)
 
-/// Home's top-left face (KP: "on the home page on the top left a profile
+/// Home's profile face (iPhone: top right, KP 2026-12-06; Mac: top left) (KP: "a profile
 /// icon"): one tap opens the switcher, one tap on a face switches.
 struct ProfileButton: View {
   @Environment(AppModel.self) private var app
