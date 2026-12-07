@@ -91,8 +91,8 @@ transitions into fades only when the setting is on.
   Top Trending (Movies | Series), Recently Released (Movies | Series), All-Time Greats (Movies | Series).
   Each switch keeps its own choice. No View All buttons. No title appears twice across rows
   (dedupe by type + TMDB id).
-- **Sources ("bring back cineby", KP 2026-11-08):** For You's hero, Top Trending, Recently Released and
-  All-Time Greats follow cineby.tech, filled from TMDB. Service pages show the service's full TMDB
+- **Sources (KP 2026-12-07, TMDB only):** For You's hero and Top Trending follow TMDB's trending this
+  week; Recently Released and All-Time Greats are TMDB's recent popular and top rated lists. Service pages show the service's full TMDB
   lists. Titles on Plex play; titles not on Plex show Play greyed out. Never filter Home to Plex-only.
 - **Hero:** one title at a time, never glitchy; changed by swiping only (the swipe follows the finger),
   stretching-pill dots, no arrows. White Apple TV-style Play plus a round grey glass "+" (Plex Watchlist).

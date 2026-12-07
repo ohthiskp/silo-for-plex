@@ -5,7 +5,7 @@ import Foundation
 #endif
 
 // Astra (KP, 2026-11-09): the Omega library index made reliable on a big
-// remote server. The Cineby → TMDB → Plex pipeline is unchanged; only how the
+// remote server. The TMDB → Plex pipeline is unchanged; only how the
 // Plex side is read, saved and trusted:
 //
 // - Every page round that arrives in order is saved at once (a checkpoint
