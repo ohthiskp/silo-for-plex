@@ -147,7 +147,7 @@ final class LibraryStore {
     let waiters = indexWaiters
     indexWaiters = []
     waiters.forEach { $0.resume(throwing: CancellationError()) }
-    cinebyRowsRefresh?.cancel()
+    forYouRowsRefresh?.cancel()
     trendingRefresh?.cancel()
     background.values.forEach { $0.cancel() }
     background.removeAll()
@@ -305,7 +305,7 @@ final class LibraryStore {
     // Which index these rows are matched with (-1: none yet).
     let usedVersion = !index.isEmpty && index.count == libraryIndex?.count ? indexVersion : -1
     func shown(_ item: TMDBItem) -> PlexMetadata { index.match(item) ?? item.asMetadata }
-    // KP (2026-11-08, "bring back cineby"): every section is the service's
+    // KP (2026-11-08): every section is the service's
     // whole TMDB list in its order; titles on the server play, the rest
     // show with Play greyed.
     func list(_ suffix: String) -> [PlexMetadata] {
@@ -385,17 +385,16 @@ final class LibraryStore {
     return result
   }
 
-  /// The For You hero: cineby's trending titles in cineby's order (KP,
-  /// 2026-11-07: "it should match Cineby specifically"), whether or not
-  /// they're on the server; titles not on it get a greyed-out Play. Without
-  /// TMDB, recent additions released in the last two years.
+  /// The For You hero: TMDB's trending titles in TMDB's order (KP,
+  /// 2026-12-07), whether or not they're on the server; titles not on it get
+  /// a greyed-out Play. Without TMDB, recent additions released in the last
+  /// two years.
   private func loadHero(fallback hubs: [PlexHub], isCurrent: @escaping () -> Bool) async {
     isLoadingHero = hero.isEmpty
     // Cleared whatever happens: a newer load that fails never reaches here.
     defer { isLoadingHero = false }
     // Astra: titles not on the server get a greyed-out Play.
-    // Cineby's trending list first (KP's choice), filled out with TMDB's
-    // trending this week; TMDB alone when cineby can't be read.
+    // TMDB's trending this week.
     // The saved library index is a quick disk read: use it so playable titles are marked at once.
     if libraryIndex == nil,
       FileManager.default.fileExists(atPath: indexURL.path)
@@ -430,8 +429,8 @@ final class LibraryStore {
 
   nonisolated static var trendingURL: URL { TrendingSnapshot.url(in: indexFolder.deletingLastPathComponent()) }
 
-  /// For You's trending list: cineby's titles first, then TMDB's trending this
-  /// week. Astra (KP: "load instantly"): the copy saved on disk is returned at
+  /// For You's trending list: TMDB's trending this week, in its order.
+  /// Astra (KP: "load instantly"): the copy saved on disk is returned at
   /// once and refreshed in the background; Home updates when the new one lands.
   private func loadWeekTrending() async -> [TMDBItem] {
     guard let tmdb else { return [] }
@@ -476,11 +475,8 @@ final class LibraryStore {
     topTenAll = TrendingHero.today(trending: trending, index: index, limit: 10)
   }
 
-  /// Reads cineby's page and TMDB's trending in parallel, looks up only the
-  /// cineby titles not seen before, and saves the result.
+  /// Reads TMDB's trending this week (three pages, in TMDB's order) and saves it.
   private nonisolated static func fetchTrending(tmdb: TMDBClient, saved: TrendingSnapshot?) async -> TrendingSnapshot {
-    var details = saved?.details ?? [:]
-    let entriesTask = Task { (try? await CinebyPage.shared.html()).map(CinebyTrending.parse) ?? [] }
     let pages = await withTaskGroup(of: (Int, [TMDBItem]).self) { group in
       for page in 1...3 {
         group.addTask { (page, (try? await tmdb.trending(.week, page: page)) ?? []) }
@@ -489,25 +485,12 @@ final class LibraryStore {
       for await (page, items) in group { byPage[page] = items }
       return (1...3).flatMap { byPage[$0] ?? [] }
     }
-    let entries = Array(await entriesTask.value.prefix(30))
-    // TMDB's own trending results already carry full details.
-    for item in pages where details[item.id] == nil { details[item.id] = item }
-    let missing = entries.filter { details[$0.id]?.backdropPath == nil }
-    let looked = await withTaskGroup(of: (String, TMDBItem?).self) { group in
-      for entry in missing {
-        group.addTask { (entry.id, try? await tmdb.item(id: entry.tmdbID, kind: entry.kind)) }
-      }
-      var out: [String: TMDBItem] = [:]
-      for await (id, item) in group { if let item { out[id] = item } }
-      return out
-    }
-    details.merge(looked) { _, new in new }
-    // A title TMDB didn't answer for still shows with the page's own title and poster.
-    let cineby = entries.compactMap { details[$0.id] ?? $0.item }
-    let items = CinebyTrending.merge(cineby, fill: pages)
-    let snapshot = TrendingSnapshot(
-      savedAt: Date(), items: items, details: TrendingSnapshot.trimmed(details, keeping: items.map(\.id)))
-    if !items.isEmpty { try? snapshot.save(to: trendingURL) }
+    var seen = Set<String>()
+    let items = pages.filter { seen.insert($0.id).inserted }
+    // Nothing came back (offline): keep showing the saved list.
+    guard !items.isEmpty else { return saved ?? TrendingSnapshot(savedAt: Date(), items: []) }
+    let snapshot = TrendingSnapshot(savedAt: Date(), items: items)
+    try? snapshot.save(to: trendingURL)
     return snapshot
   }
 
@@ -1496,33 +1479,25 @@ final class LibraryStore {
   /// Watched and Hidden Gems are no longer on Home (`ForYou` still has them).
   private func buildForYou(isCurrent: @escaping () -> Bool) async {
     // KP (2026-11-08, "For You still doesn't have the sections"): never wait
-    // on the library or on cineby. TMDB's lists show as soon as they arrive,
-    // cineby's rows replace them when its page has them (KP: "from cineby"),
-    // and setLibraryIndex matches them again when the index is read or changes.
+    // on the library. TMDB's lists show as soon as they're here (the saved
+    // copy at once), and setLibraryIndex matches them again when the index
+    // is read or changes.
     if libraryIndex == nil { spawn { [weak self] in _ = try? await self?.loadLibraryIndex() } }
-    // The saved cineby rows (a quick disk read) are in the first publish.
-    await primeCinebyRows()
-    await publishForYou(isCurrent: isCurrent)
-    let rows = await loadCinebyRows()
-    guard !rows.recent.isEmpty || !rows.greats.isEmpty else { return }
+    // The saved rows (a quick disk read) are in the first publish.
+    await primeForYouRows()
+    if forYouRows == nil { _ = await loadForYouRows() }
     await publishForYou(isCurrent: isCurrent)
   }
 
-  /// Cineby's rows once read this session (nil until then).
-  @ObservationIgnored private var cinebyRows: (recent: [TMDBItem], greats: [TMDBItem])?
+  /// TMDB's Recently Released and All-Time Greats lists once read (nil until then).
+  @ObservationIgnored private var forYouRows: (recent: [TMDBItem], greats: [TMDBItem])?
 
-  /// Builds both shelves from the session's cached lists and the index in
-  /// memory now. Every await comes first, so the newest index is used. Never
-  /// waits on cineby: its rows are used once they've arrived.
+  /// Builds both shelves from the session's lists and the index in memory
+  /// now. Every await comes first, so the newest index is used.
   private func publishForYou(isCurrent: @escaping () -> Bool) async {
-    // Performance audit (2026-11-10): TMDB's lists are only the stand-in
-    // for a cineby row that isn't there. Asked for only then, instead of 14
-    // TMDB requests every launch that were thrown away.
-    let rows = cinebyRows ?? ([], [])
-    let recentTMDB = rows.recent.isEmpty ? Task { await self.loadRecentReleases() } : nil
-    let ratedTMDB = rows.greats.isEmpty ? Task { await self.loadTopRated() } : nil
-    let recent = await recentTMDB?.value ?? rows.recent
-    let rated = await ratedTMDB?.value ?? rows.greats
+    let rows = forYouRows ?? ([], [])
+    let recent = rows.recent
+    let rated = rows.greats
     guard isCurrent() else { return }
     let index = libraryIndex ?? [:]
     let library = index.libraryItems
@@ -1540,137 +1515,84 @@ final class LibraryStore {
     forYouGreats = HomeShelf(movies: greats(.movie, movies), shows: greats(.tv, shows))
   }
 
-  @ObservationIgnored private var topRatedTask: Task<[TMDBItem], Never>?
-  @ObservationIgnored private var recentTask: Task<[TMDBItem], Never>?
-  @ObservationIgnored private var cinebyRowsTask: Task<(recent: [TMDBItem], greats: [TMDBItem]), Never>?
+  @ObservationIgnored private var forYouRowsTask: Task<(recent: [TMDBItem], greats: [TMDBItem]), Never>?
 
-  nonisolated static var cinebyRowsURL: URL { CinebyRowsSnapshot.url(in: indexFolder.deletingLastPathComponent()) }
-  @ObservationIgnored private var cinebyRowsRefresh: Task<Void, Never>?
+  nonisolated static var forYouRowsURL: URL { ForYouRowsSnapshot.url(in: indexFolder.deletingLastPathComponent()) }
+  @ObservationIgnored private var forYouRowsRefresh: Task<Void, Never>?
 
-  /// The saved cineby rows, read from disk before For You's first publish so
-  /// the page opens with them (no swap from TMDB's rows). A stale copy is
-  /// shown and refreshed behind.
-  private func primeCinebyRows() async {
-    guard let tmdb, cinebyRows == nil, cinebyRowsTask == nil else { return }
-    let url = Self.cinebyRowsURL
-    let saved = await Task.detached(priority: .userInitiated) { CinebyRowsSnapshot.load(from: url) }.value
-    guard let saved, !saved.isEmpty, cinebyRows == nil, cinebyRowsTask == nil else { return }
+  /// The saved rows, read from disk before For You's first publish so the
+  /// page opens with them. A stale copy is shown and refreshed behind.
+  private func primeForYouRows() async {
+    guard let tmdb, forYouRows == nil, forYouRowsTask == nil else { return }
+    let url = Self.forYouRowsURL
+    let saved = await Task.detached(priority: .userInitiated) { ForYouRowsSnapshot.load(from: url) }.value
+    guard let saved, !saved.isEmpty, forYouRows == nil, forYouRowsTask == nil else { return }
     let rows = (recent: saved.recent, greats: saved.greats)
-    cinebyRows = rows
-    cinebyRowsTask = Task { rows }
-    if !saved.isFresh() { refreshCinebyRows(tmdb: tmdb, saved: saved) }
+    forYouRows = rows
+    forYouRowsTask = Task { rows }
+    if !saved.isFresh() { refreshForYouRows(tmdb: tmdb, saved: saved) }
   }
 
-  /// Reads cineby's rows again behind the saved ones; For You updates when they differ.
-  private func refreshCinebyRows(tmdb: TMDBClient, saved: CinebyRowsSnapshot) {
-    guard cinebyRowsRefresh == nil else { return }
-    cinebyRowsRefresh = Task { [weak self] in
-      let fresh = await Task.detached(priority: .utility) { await Self.fetchCinebyRows(tmdb: tmdb, saved: saved) }.value
+  /// Reads TMDB's rows again behind the saved ones; For You updates when they differ.
+  private func refreshForYouRows(tmdb: TMDBClient, saved: ForYouRowsSnapshot) {
+    guard forYouRowsRefresh == nil else { return }
+    forYouRowsRefresh = Task { [weak self] in
+      let fresh = await Task.detached(priority: .utility) { await Self.fetchForYouRows(tmdb: tmdb) }.value
       guard let self, !self.isClosed else { return }
-      self.cinebyRowsRefresh = nil
+      self.forYouRowsRefresh = nil
       guard !(fresh.recent.isEmpty && fresh.greats.isEmpty),
         fresh.recent.map(\.id) != saved.recent.map(\.id) || fresh.greats.map(\.id) != saved.greats.map(\.id)
       else { return }
-      self.cinebyRows = fresh
-      self.cinebyRowsTask = Task { fresh }
+      self.forYouRows = fresh
+      self.forYouRowsTask = Task { fresh }
       await self.publishForYou { [weak self] in self.map { !$0.isClosed } ?? false }
     }
   }
 
-  /// Cineby's Recently Released and All-Time Greats style rows (by their
-  /// headings), as TMDB titles: the saved copy when there is one (see
-  /// `primeCinebyRows`), else read once a session. Empty when the page
-  /// can't be read or has no such row.
-  private func loadCinebyRows() async -> (recent: [TMDBItem], greats: [TMDBItem]) {
+  /// TMDB's rows, read once a session (a failed read is tried again next time).
+  private func loadForYouRows() async -> (recent: [TMDBItem], greats: [TMDBItem]) {
     guard let tmdb else { return ([], []) }
-    if let cinebyRowsTask { return await cinebyRowsTask.value }
-    let task = Task.detached(priority: .utility) { await Self.fetchCinebyRows(tmdb: tmdb, saved: nil) }
-    // Kept even when empty: a page without these rows isn't read again this session.
-    cinebyRowsTask = task
+    if let forYouRowsTask { return await forYouRowsTask.value }
+    let task = Task.detached(priority: .userInitiated) { await Self.fetchForYouRows(tmdb: tmdb) }
+    forYouRowsTask = task
     let result = await task.value
-    cinebyRows = result
+    if result.recent.isEmpty && result.greats.isEmpty {
+      forYouRowsTask = nil
+    } else {
+      forYouRows = result
+    }
     return result
   }
 
-  /// Reads cineby's page, looks up only the titles `saved` doesn't already
-  /// have (8 at a time, so TMDB doesn't answer 429), and saves the rows.
-  private nonisolated static func fetchCinebyRows(
-    tmdb: TMDBClient, saved: CinebyRowsSnapshot?
-  ) async -> (recent: [TMDBItem], greats: [TMDBItem]) {
-    guard let html = try? await CinebyPage.shared.html() else { return ([], []) }
-    let sections = CinebyTrending.sections(html)
-    let known = saved?.known ?? [:]
-    func items(_ keywords: [String]) async -> [TMDBItem] {
-      let entries = Array((CinebyTrending.section(sections, matching: keywords) ?? []).prefix(40))
-      return await withTaskGroup(of: (Int, TMDBItem?).self) { group in
-        var next = 0, finished = 0
-        var out: [Int: TMDBItem] = [:]
-        for (i, entry) in entries.enumerated() {
-          if let hit = known[entry.id], hit.year != nil { out[i] = hit }
-        }
-        let missing = entries.indices.filter { out[$0] == nil }
-        repeat {
-          while next < missing.count, next < finished + 8 {
-            let i = missing[next], entry = entries[i]
-            next += 1
-            group.addTask { (i, (try? await tmdb.item(id: entry.tmdbID, kind: entry.kind)) ?? entry.item) }
-          }
-          guard let result = await group.next() else { break }
-          finished += 1
-          if let item = result.1 { out[result.0] = item }
-        } while true
-        return entries.indices.compactMap { out[$0] }
-      }
-    }
-    let rows = (recent: await items(CinebyTrending.recentKeywords), greats: await items(CinebyTrending.greatsKeywords))
-    let snapshot = CinebyRowsSnapshot(savedAt: Date(), recent: rows.recent, greats: rows.greats)
-    if !snapshot.isEmpty { try? snapshot.save(to: cinebyRowsURL) }
-    return rows
-  }
-
-  /// TMDB's popular titles released in the last four months, movies and
-  /// shows, two pages each, read once a session.
-  private func loadRecentReleases() async -> [TMDBItem] {
-    guard let tmdb else { return [] }
-    if let recentTask { return await recentTask.value }
-    let task = Task.detached(priority: .utility) { () -> [TMDBItem] in
+  /// Recently Released: TMDB's popular titles released in the last four
+  /// months, movies and shows, two pages each. All-Time Greats: TMDB's
+  /// all-time top rated movies and shows, five pages each. Saved when any
+  /// came back.
+  private nonisolated static func fetchForYouRows(tmdb: TMDBClient) async -> (recent: [TMDBItem], greats: [TMDBItem]) {
+    async let recent = withTaskGroup(of: (Int, [TMDBItem]).self) { group -> [TMDBItem] in
       let requests = (1...2).flatMap { page in
         [DiscoverRequest(.movie, .recent, page: page), DiscoverRequest(.tv, .recent, page: page)]
       }
-      return await withTaskGroup(of: (Int, [TMDBItem]).self) { group in
-        for (i, request) in requests.enumerated() {
-          group.addTask { (i, (try? await tmdb.discover(request)) ?? []) }
-        }
-        var byIndex: [Int: [TMDBItem]] = [:]
-        for await (i, items) in group { byIndex[i] = items }
-        return requests.indices.flatMap { byIndex[$0] ?? [] }
+      for (i, request) in requests.enumerated() {
+        group.addTask { (i, (try? await tmdb.discover(request)) ?? []) }
       }
+      var byIndex: [Int: [TMDBItem]] = [:]
+      for await (i, items) in group { byIndex[i] = items }
+      return requests.indices.flatMap { byIndex[$0] ?? [] }
     }
-    recentTask = task
-    let result = await task.value
-    if result.isEmpty { recentTask = nil }
-    return result
-  }
-
-  /// TMDB's all-time top rated movies and shows, five pages each, read once a session.
-  private func loadTopRated() async -> [TMDBItem] {
-    guard let tmdb else { return [] }
-    if let topRatedTask { return await topRatedTask.value }
-    let task = Task.detached(priority: .utility) { () -> [TMDBItem] in
+    async let greats = withTaskGroup(of: (Int, [TMDBItem]).self) { group -> [TMDBItem] in
       let requests = (1...5).flatMap { page in [(TMDBItem.Kind.movie, page), (TMDBItem.Kind.tv, page)] }
-      return await withTaskGroup(of: (Int, [TMDBItem]).self) { group in
-        for (i, request) in requests.enumerated() {
-          group.addTask { (i, (try? await tmdb.topRated(request.0, page: request.1)) ?? []) }
-        }
-        var byIndex: [Int: [TMDBItem]] = [:]
-        for await (i, items) in group { byIndex[i] = items }
-        return requests.indices.flatMap { byIndex[$0] ?? [] }
+      for (i, request) in requests.enumerated() {
+        group.addTask { (i, (try? await tmdb.topRated(request.0, page: request.1)) ?? []) }
       }
+      var byIndex: [Int: [TMDBItem]] = [:]
+      for await (i, items) in group { byIndex[i] = items }
+      return requests.indices.flatMap { byIndex[$0] ?? [] }
     }
-    topRatedTask = task
-    let result = await task.value
-    if result.isEmpty { topRatedTask = nil }
-    return result
+    let rows = (recent: await recent, greats: await greats)
+    let snapshot = ForYouRowsSnapshot(savedAt: Date(), recent: rows.recent, greats: rows.greats)
+    if !snapshot.isEmpty { try? snapshot.save(to: forYouRowsURL) }
+    return rows
   }
 
   /// The fallback hero: up to five recently added movies or shows released in

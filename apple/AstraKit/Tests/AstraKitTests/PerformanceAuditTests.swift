@@ -105,45 +105,6 @@ final class PerformanceAuditTests: XCTestCase {
     XCTAssertEqual(try JSONDecoder().decode(LibraryIndexSnapshot.self, from: data).totals, ["1": 5])
   }
 
-  // MARK: Cineby (area 1)
-
-  /// The hero list and the For You rows ask for cineby's page at the same
-  /// time: one download serves both.
-  func testCinebyPageIsReadOncePerSession() async throws {
-    let transport = FakeTransport { _ in (200, Data("<html></html>".utf8)) }
-    let page = CinebyPage(transport: transport)
-    async let a = page.html()
-    async let b = page.html()
-    _ = try await (a, b)
-    _ = try await page.html()
-    XCTAssertEqual(transport.requests.count, 1)
-    print("ASTRA-METRIC cineby.pageReads before=2 after=\(transport.requests.count) (per launch with stale saved copies)")
-  }
-
-  func testFailedCinebyReadIsTriedAgain() async throws {
-    let fails = LockedBox(true)
-    let transport = FakeTransport { _ in
-      if fails.value { throw URLError(.timedOut) }
-      return (200, Data("ok".utf8))
-    }
-    let page = CinebyPage(transport: transport)
-    _ = try? await page.html()
-    fails.value = false
-    let html = try await page.html()
-    XCTAssertEqual(html, "ok")
-    XCTAssertEqual(transport.requests.count, 2)
-  }
-
-  func testCinebyPageIsReadAgainAfterMaxAge() async throws {
-    let clock = LockedBox(Date())
-    let transport = FakeTransport { _ in (200, Data("ok".utf8)) }
-    let page = CinebyPage(transport: transport, maxAge: 60, now: { clock.value })
-    _ = try await page.html()
-    clock.value = clock.value.addingTimeInterval(61)
-    _ = try await page.html()
-    XCTAssertEqual(transport.requests.count, 2)
-  }
-
   // MARK: Search (area 6)
 
   /// Search over the library index folds each title once per index, not on

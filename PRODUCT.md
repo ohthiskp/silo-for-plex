@@ -15,7 +15,7 @@ One user: KP. Not distributed; the only account is Plex.
 | Mac/iPhone legacy | Flutter (root) | Still works; maintenance only until replaced |
 
 ## Core experience
-1. **Home:** one trending hero (cineby order), top glass streaming switcher, Continue Watching,
+1. **Home:** one trending hero (TMDB trending order), top glass streaming switcher, Continue Watching,
    numbered Top 10, Plex and TMDB rows with no duplicate titles.
 2. **Streaming tabs:** full TMDB provider lists; Plex titles marked, others greyed-out Play.
 3. **Details:** stacked card with an X; art, logo, badges, Play/Resume, seasons/episodes, cast, related.
