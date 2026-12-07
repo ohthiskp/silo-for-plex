@@ -15,6 +15,9 @@ public struct PlexServerClient: Sendable {
   /// starts with "src~" goes to its source; libraries, search and Continue
   /// Watching merge every source with Plex.
   public private(set) var sources: SourceRouter = .none
+  /// A profile kept inside Astra (not the Plex account): its progress,
+  /// watched marks and Continue Watching come from here and never reach Plex.
+  public private(set) var localWatch: LocalWatchStore?
 
   public init(
     baseURL: URL, token: String, serverName: String, info: PlexClientInfo,
@@ -36,6 +39,28 @@ public struct PlexServerClient: Sendable {
     return copy
   }
 
+  /// This client for a profile kept inside Astra (nil: the Plex account's own state).
+  public func with(localWatch: LocalWatchStore?) -> PlexServerClient {
+    var copy = self
+    copy.localWatch = localWatch
+    return copy
+  }
+
+  /// Items as the profile in use sees them.
+  func overlay(_ items: [PlexMetadata]) -> [PlexMetadata] {
+    guard let localWatch else { return items }
+    return items.map { SourceKey.isSource($0.ratingKey) ? $0 : localWatch.apply(to: $0) }
+  }
+
+  func overlay(_ hubs: [PlexHub]) -> [PlexHub] {
+    guard localWatch != nil else { return hubs }
+    return hubs.map { hub in
+      var hub = hub
+      hub.items = overlay(hub.items)
+      return hub
+    }
+  }
+
   // MARK: - Browsing
 
   /// The home hubs (Continue Watching, Recently Added…), as Plex orders them.
@@ -47,7 +72,7 @@ public struct PlexServerClient: Sendable {
         .init(name: "includeGuids", value: "1"),
         .init(name: "excludeFields", value: "summary"),
       ])
-    return (body.Hub ?? []).filter { !$0.items.isEmpty }
+    return overlay((body.Hub ?? []).filter { !$0.items.isEmpty })
   }
 
   /// Continue Watching on its own (the Plex endpoint de-duplicates On Deck).
@@ -71,6 +96,7 @@ public struct PlexServerClient: Sendable {
   }
 
   private func plexContinueWatching(count: Int) async throws -> [PlexMetadata] {
+    if let localWatch { return try await localContinueWatching(localWatch, count: count) }
     let body: HubBody = try await get(
       "/hubs/continueWatching",
       query: [.init(name: "count", value: String(count)), .init(name: "includeGuids", value: "1")])
@@ -82,6 +108,25 @@ public struct PlexServerClient: Sendable {
     }
   }
 
+  /// A profile kept inside Astra: its own started titles, read from the
+  /// server, one per show.
+  private func localContinueWatching(_ store: LocalWatchStore, count: Int) async throws -> [PlexMetadata] {
+    let keys = store.inProgress().filter { !SourceKey.isSource($0) }.prefix(count * 2)
+    let items = await withTaskGroup(of: (Int, PlexMetadata?).self) { group in
+      for (i, key) in keys.enumerated() {
+        group.addTask { (i, try? await self.metadata(ratingKey: key)) }
+      }
+      var found: [(Int, PlexMetadata)] = []
+      for await (i, item) in group { if let item { found.append((i, item)) } }
+      return found.sorted { $0.0 < $1.0 }.map(\.1)
+    }
+    var seenShows = Set<String>()
+    return items.filter { item in
+      guard let show = item.grandparentRatingKey else { return true }
+      return seenShows.insert(show).inserted
+    }.prefix(count).map { $0 }
+  }
+
   /// More items of a home hub (its `key`), for refilling a row after de-duplication.
   public func hubItems(key: String, start: Int, count: Int = 20) async throws -> [PlexMetadata] {
     let body: MetadataBody = try await get(
@@ -91,7 +136,7 @@ public struct PlexServerClient: Sendable {
         .init(name: "X-Plex-Container-Size", value: String(count)),
         .init(name: "includeGuids", value: "1"),
       ])
-    return body.Metadata ?? []
+    return overlay(body.Metadata ?? [])
   }
 
   /// Plex's movie and show libraries, then every source's (as last saved).
@@ -116,7 +161,7 @@ public struct PlexServerClient: Sendable {
         .init(name: "X-Plex-Container-Size", value: String(size)),
         .init(name: "includeGuids", value: "1"),
       ] + filters)
-    return body.Metadata ?? []
+    return overlay(body.Metadata ?? [])
   }
 
   /// How many items a library holds with `filters` applied (no items are sent).
@@ -149,14 +194,14 @@ public struct PlexServerClient: Sendable {
         .init(name: "includeGuids", value: "1"),
       ])
     guard let item = body.Metadata?.first else { throw PlexError.invalidResponse }
-    return item
+    return localWatch?.apply(to: item) ?? item
   }
 
   /// Seasons of a show, or episodes of a season.
   public func children(ratingKey: String) async throws -> [PlexMetadata] {
     if let (source, id) = sources.route(ratingKey) { return try await source.children(id) }
     let body: MetadataBody = try await get("/library/metadata/\(ratingKey)/children")
-    return body.Metadata ?? []
+    return overlay(body.Metadata ?? [])
   }
 
   /// "More like this" and collections for the details page.
@@ -165,7 +210,7 @@ public struct PlexServerClient: Sendable {
     let body: HubBody = try await get(
       "/hubs/metadata/\(ratingKey)/related",
       query: [.init(name: "count", value: String(count)), .init(name: "includeGuids", value: "1")])
-    return (body.Hub ?? []).filter { !$0.items.isEmpty }
+    return overlay((body.Hub ?? []).filter { !$0.items.isEmpty })
   }
 
   public func search(_ text: String, limit: Int = 30) async throws -> [PlexMetadata] {
@@ -182,15 +227,16 @@ public struct PlexServerClient: Sendable {
         .init(name: "query", value: text), .init(name: "limit", value: String(limit)),
         .init(name: "includeGuids", value: "1"),
       ])
-    return (body.Hub ?? []).flatMap(\.items).filter {
+    return overlay((body.Hub ?? []).flatMap(\.items).filter {
       [.movie, .show, .episode].contains($0.type)
-    }
+    })
   }
 
   // MARK: - Watch state
 
   public func markWatched(ratingKey: String) async throws {
     if let (source, id) = sources.route(ratingKey) { return try await source.setWatched(id, watched: true) }
+    if let localWatch { return try await setLocalWatched(localWatch, ratingKey: ratingKey, watched: true) }
     try await send(
       "/:/scrobble",
       query: [.init(name: "identifier", value: "com.plexapp.plugins.library"), .init(name: "key", value: ratingKey)])
@@ -200,12 +246,14 @@ public struct PlexServerClient: Sendable {
   /// (Plex's own "Remove from Continue Watching").
   public func removeFromContinueWatching(ratingKey: String) async throws {
     if let (source, id) = sources.route(ratingKey) { return try await source.removeFromContinueWatching(id) }
+    if let localWatch { return localWatch.removeFromContinueWatching(ratingKey) }
     try await send(
       "/actions/removeFromContinueWatching", query: [.init(name: "ratingKey", value: ratingKey)], method: "PUT")
   }
 
   public func markUnwatched(ratingKey: String) async throws {
     if let (source, id) = sources.route(ratingKey) { return try await source.setWatched(id, watched: false) }
+    if let localWatch { return try await setLocalWatched(localWatch, ratingKey: ratingKey, watched: false) }
     try await send(
       "/:/unscrobble",
       query: [.init(name: "identifier", value: "com.plexapp.plugins.library"), .init(name: "key", value: ratingKey)])
@@ -246,8 +294,29 @@ public struct PlexServerClient: Sendable {
       ])
   }
 
+  /// A movie or episode, or every episode of a show or season, for a profile kept inside Astra.
+  private func setLocalWatched(_ store: LocalWatchStore, ratingKey: String, watched: Bool) async throws {
+    let item = try await metadata(ratingKey: ratingKey)
+    switch item.type {
+    case .show, .season:
+      let body: MetadataBody = try await get("/library/metadata/\(ratingKey)/allLeaves")
+      store.setWatched(
+        (body.Metadata ?? []).map { (key: $0.ratingKey, show: $0.grandparentRatingKey, season: $0.parentRatingKey) }, watched: watched)
+    default:
+      store.setWatched([(key: ratingKey, show: item.grandparentRatingKey, season: item.parentRatingKey)], watched: watched)
+    }
+  }
+
   public func reportTimeline(_ report: TimelineReport) async throws {
     if let (source, id) = sources.route(report.ratingKey) { return try await source.report(report, id: id) }
+    if let localWatch {
+      // Kept inside Astra: Plex never hears this profile's progress.
+      localWatch.report(report)
+      if localWatch.needsParents(report.ratingKey), let item = try? await metadata(ratingKey: report.ratingKey) {
+        localWatch.setParents(report.ratingKey, show: item.grandparentRatingKey, season: item.parentRatingKey)
+      }
+      return
+    }
     try await send("/:/timeline", query: report.queryItems)
   }
 
