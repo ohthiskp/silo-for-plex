@@ -650,7 +650,7 @@ private struct ProfileCapsuleBody: View {
 
 // MARK: - Add Profile
 
-/// A new profile in the Plex Home, with every library on this server.
+/// A new profile kept inside Astra (KP, 2026-12-07): nothing changes on Plex.
 struct AddProfileView: View {
   @Environment(AppModel.self) private var app
   @Environment(\.dismiss) private var dismiss
@@ -670,7 +670,7 @@ struct AddProfileView: View {
         .frame(maxWidth: 420)
         .onSubmit(add)
       Text(
-        "They get their own Continue Watching, watched marks and Watchlist. Astra adds them to your Plex Home and shares this server's libraries with them."
+        "They get their own Continue Watching and watched marks, kept by Astra on this device. Nothing changes on your Plex account."
       )
       .font(.system(size: ProfileMetrics.nameSize * 0.78))
       .foregroundStyle(.white.opacity(0.6))
@@ -768,6 +768,8 @@ struct AddProfileView: View {
     @State private var pick: PhotosPickerItem?
     @State private var name = ""
     @State private var pinChange: PINChange?
+    @State private var confirmDelete = false
+    @Environment(\.dismiss) private var dismiss
 
     enum PINChange: Identifiable {
       case turnOn, turnOff
@@ -862,16 +864,34 @@ struct AddProfileView: View {
           }
         }
 
+        if ProfilesModel.isLocal(user), !isCurrent {
+          Section {
+            Button("Delete Profile", role: .destructive) { confirmDelete = true }
+          }
+        }
+
         Section {
         } footer: {
           Text(
-            "\(profiles.name(user)) has their own Continue Watching, watched marks and Watchlist. The photo stays on this device."
+            ProfilesModel.isLocal(user)
+              ? "\(profiles.name(user))'s Continue Watching and watched marks are kept by Astra on this device and don't change your Plex account. The Watchlist is shared."
+              : "This is your Plex account: its Continue Watching and watched marks are Plex's own. The photo stays on this device."
           )
         }
       }
       .formStyle(.grouped)
       .navigationTitle(profiles.name(user))
       .onAppear { name = profiles.look(user).nickname ?? "" }
+      .confirmationDialog(
+        "Delete \(profiles.name(user))?", isPresented: $confirmDelete, titleVisibility: .visible
+      ) {
+        Button("Delete Profile", role: .destructive) {
+          profiles.removeLocal(user)
+          dismiss()
+        }
+      } message: {
+        Text("Their Continue Watching and watched marks on this device go too.")
+      }
       .onChange(of: pick) {
         guard let pick else { return }
         Task {

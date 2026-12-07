@@ -140,8 +140,10 @@ final class AppModel {
       return
     }
     ownerToken = owner
-    // The last profile used comes back (its saved index and rows too).
-    let token = profileTokens.load() ?? owner
+    // Astra talks to Plex as the account; profiles are kept inside Astra
+    // (KP, 2026-12-07). A Plex Home profile token from before is dropped.
+    profileTokens.clear()
+    let token = owner
     accountToken = token
     LibraryStore.profileTag = ProfilesModel.savedStorageTag
     // Astra (KP: "Plex and Infuse open immediately"): the last server that
@@ -382,8 +384,10 @@ final class AppModel {
   }
 
   private func commit(_ plexSession: ServerSession) {
-    // Every source's libraries, search and Continue Watching join Plex's.
+    // Every source's libraries, search and Continue Watching join Plex's;
+    // a profile kept inside Astra reads and saves its own watch state.
     let session = plexSession.with(sources: sources.currentRouter)
+      .with(localWatch: profiles.watchStore(for: profiles.current))
     self.session = session
     let old = library
     let store = LibraryStore(session: session)
@@ -421,15 +425,22 @@ final class AppModel {
     profiles.askIfNeeded()
   }
 
-  /// Switches to `user`: a PIN first if they have one, then Astra reconnects
-  /// to the same server as them, so Home, Continue Watching, watched marks
-  /// and the Watchlist are theirs. Returns whether it worked.
+  /// Switches to `user`: a PIN first if they have one. The Plex account's
+  /// profile uses Plex's own progress and watched marks; any other profile
+  /// uses the ones Astra keeps for it (KP, 2026-12-07). The server and its
+  /// connection stay as they are. Returns whether it worked.
   @discardableResult
   func chooseProfile(_ user: PlexHomeUser, pin: String? = nil) async -> Bool {
     profiles.error = nil
-    if user.protected, pin == nil {
-      profiles.pinFor = user
-      return false
+    if user.protected {
+      guard let pin else {
+        profiles.pinFor = user
+        return false
+      }
+      guard profiles.checkPIN(pin, for: user) else {
+        profiles.error = PlexHomeError.wrongPIN.localizedDescription
+        return false
+      }
     }
     let current = profiles.current
     if Demo.isOn {
@@ -437,72 +448,20 @@ final class AppModel {
       closeProfileScreens()
       return true
     }
-    if user.id == current?.id, !user.protected {
+    guard user.id != current?.id else {
       closeProfileScreens()
       return true
     }
-    guard let owner = ownerToken ?? accountToken else { return false }
-    profiles.setSwitching(user.id)
-    defer { profiles.setSwitching(nil) }
-    // Which step failed goes in the message, so a screenshot says where to look.
-    var step = "Plex Home switch"
-    do {
-      let userToken = try await home.switchTo(user, pin: pin, token: owner)
-      if user.id == current?.id {
-        // Their own face, PIN checked: nothing else changes.
-        accountToken = userToken
-        profileTokens.save(userToken)
-        closeProfileScreens()
-        return true
-      }
-      // Their own token for the same server, from the server list as them.
-      // KP (2026-12-07): a new profile couldn't see Omega because its
-      // libraries were never shared, so share them (as the owner) and look again.
-      step = "server list"
-      var match = try await account.servers(token: userToken).first { $0.clientIdentifier == serverID }
-      if match == nil, !user.admin, let serverID {
-        step = "sharing libraries"
-        try await home.shareServer(serverID: serverID, userID: user.id, ownerToken: owner)
-        for _ in 0..<4 where match == nil {
-          try? await Task.pause(1.5)
-          match = try await account.servers(token: userToken).first { $0.clientIdentifier == serverID }
-        }
-      }
-      guard let match else {
-        throw ProfileSwitchError.noAccess(server?.serverName ?? "your server")
-      }
-      step = "connecting"
-      let attempt = connectGeneration.next()
-      // Same server: the address that already works is tried first.
-      let session = try await connector.connect(
-        to: match, accountToken: userToken, generation: attempt, preferredURL: server?.baseURL)
-      guard connectGeneration.isCurrent(attempt) else { return false }
-      // Each profile keeps its own theme, subtitle look and languages.
-      ProfileSettings.swap(from: current?.key, to: user.key)
-      AstraAppearance.shared.reload()
-      profiles.didSwitch(to: user)
-      // The owner goes back to the token they signed in with.
-      if user.admin {
-        accountToken = owner
-        profileTokens.clear()
-      } else {
-        accountToken = userToken
-        profileTokens.save(userToken)
-      }
-      // The player's last progress goes in as the profile that was watching.
-      player.close()
-      LibraryStore.profileTag = ProfilesModel.storageTag(for: user)
-      resetWatchlist()
-      closeProfileScreens()
-      commit(session)
-      return true
-    } catch PlexHomeError.wrongPIN {
-      profiles.error = PlexHomeError.wrongPIN.localizedDescription
-      return false
-    } catch {
-      profiles.error = "Couldn't switch to \(profiles.name(user)) (\(step)). \(PlexError.describe(error))"
-      return false
-    }
+    // The player's last progress goes in as the profile that was watching.
+    player.close()
+    // Each profile keeps its own theme, subtitle look and languages.
+    ProfileSettings.swap(from: current?.key, to: user.key)
+    AstraAppearance.shared.reload()
+    profiles.didSwitch(to: user)
+    LibraryStore.profileTag = ProfilesModel.storageTag(for: user)
+    closeProfileScreens()
+    if let session { commit(session) }
+    return true
   }
 
   private func closeProfileScreens() {
@@ -510,67 +469,29 @@ final class AppModel {
     profiles.showPicker = false
   }
 
-  /// Add Profile: a new managed profile in the Plex Home, with every library
-  /// on this server shared with it. Needs the Plex Home's owner signed in.
+  /// Add Profile: a new profile kept inside Astra (nothing changes on Plex).
   func addProfile(named name: String) async -> Bool {
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return false }
     profiles.error = nil
-    if Demo.isOn {
-      profiles.added(PlexHomeUser(id: Int.random(in: 100...999), title: trimmed, restricted: true))
-      return true
-    }
-    guard let owner = ownerToken, let serverID else { return false }
-    // Adding twice made two profiles with the same name (KP, 2026-12-07).
     if profiles.users.contains(where: { profiles.name($0).caseInsensitiveCompare(trimmed) == .orderedSame }) {
       profiles.error = "There's already a profile called \(trimmed)."
       return false
     }
-    do {
-      let id = try await home.addProfile(name: trimmed, serverID: serverID, ownerToken: owner)
-      await profiles.refresh(using: home, token: owner)
-      profiles.added(PlexHomeUser(id: id, title: trimmed, restricted: true))
-      return true
-    } catch let error as PlexHomeError {
-      profiles.error = error.localizedDescription
-    } catch {
-      profiles.error = "Couldn't add \(trimmed). \(PlexError.describe(error))"
-    }
-    return false
-  }
-
-  /// Turns the PIN on (4 digits) or off ("") for the profile in use.
-  func setProfilePIN(_ newPIN: String, currentPIN: String?) async -> Bool {
-    guard let user = profiles.current else { return false }
-    profiles.error = nil
-    if !Demo.isOn {
-      do {
-        if user.restricted, let owner = ownerToken {
-          try await home.setPIN(newPIN, currentPIN: nil, userID: user.id, managedID: user.id, token: owner)
-        } else if let token = accountToken {
-          try await home.setPIN(newPIN, currentPIN: currentPIN, userID: user.id, token: token)
-        }
-      } catch {
-        profiles.error = (error as? PlexHomeError)?.localizedDescription
-          ?? "Couldn't change the PIN. \(PlexError.describe(error))"
-        return false
-      }
-    }
-    profiles.setProtected(!newPIN.isEmpty, for: user)
+    _ = profiles.addLocal(named: trimmed)
     return true
   }
 
-  /// Another profile's Watchlist replaces this one's (read again when shown).
-  private func resetWatchlist() {
-    watchlistRefresh?.cancel()
-    watchlistRefresh = nil
-    watchlistGeneration += 1
-    watchlistItems = nil
-    watchlistKeys = []
-    watchlistRefreshedAt = nil
-    watchlistError = nil
-    let watchlistURL = Self.watchlistURL
-    onWatchlistDisk { try? FileManager.default.removeItem(at: watchlistURL) }
+  /// Turns the PIN on (4 digits) or off ("") for the profile in use (kept on this device).
+  func setProfilePIN(_ newPIN: String, currentPIN: String?) async -> Bool {
+    guard let user = profiles.current else { return false }
+    profiles.error = nil
+    if user.protected, !profiles.checkPIN(currentPIN ?? "", for: user) {
+      profiles.error = PlexHomeError.wrongPIN.localizedDescription
+      return false
+    }
+    profiles.setPIN(newPIN, for: user)
+    return true
   }
 
   /// Plays an item; a show or season plays its next episode.
@@ -746,18 +667,6 @@ final class AppModel {
       await loadServers(token: accountToken, autoSelect: true)
     } else {
       phase = .signedOut
-    }
-  }
-}
-
-/// Why a profile switch stopped before reaching the server.
-enum ProfileSwitchError: LocalizedError {
-  case noAccess(String)
-
-  var errorDescription: String? {
-    switch self {
-    case .noAccess(let server):
-      "This profile can't see \(server) yet. In Plex, open Settings, then Manage Library Access, and share \(server)'s libraries with it."
     }
   }
 }

@@ -29,6 +29,12 @@ public struct ServerSession: Sendable {
       generation: generation, serverID: serverID, client: client.with(sources: sources),
       sections: sections.filter { !SourceKey.isSource($0.key) } + sources.sections)
   }
+
+  /// The session for a profile kept inside Astra (nil: the Plex account's own state).
+  public func with(localWatch: LocalWatchStore?) -> ServerSession {
+    ServerSession(
+      generation: generation, serverID: serverID, client: client.with(localWatch: localWatch), sections: sections)
+  }
 }
 
 /// Opens and validates server sessions. Nothing is committed here: the caller

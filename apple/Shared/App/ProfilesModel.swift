@@ -1,14 +1,18 @@
 import AstraKit
+import CryptoKit
 import Foundation
 import ImageIO
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Profiles (KP, 2026-12-05): the people in the Plex Home, who's watching
-/// now, and how each face looks (photo, or initial on tinted glass). Each
-/// profile has its own Continue Watching, watched marks and Watchlist,
-/// because Astra talks to Plex as that person.
+/// Profiles (KP, 2026-12-05): who's watching now, and how each face looks
+/// (photo, or initial on tinted glass).
+///
+/// KP (2026-12-07, "Profiles kept inside Astra"): the Plex account is the
+/// first profile and keeps Plex's own state. Every other profile lives only
+/// in Astra: its Continue Watching, progress and watched marks are kept by
+/// Astra (`LocalWatchStore`) and never sent to Plex. No Plex Home switching.
 @MainActor
 @Observable
 final class ProfilesModel {
@@ -42,6 +46,13 @@ final class ProfilesModel {
   static let askKey = "astra.profile.askAtLaunch"
   static let looksKey = "astra.profile.looks"
   static let usersKey = "astra.profile.users"
+  static let localsKey = "astra.profile.locals"
+  static let pinsKey = "astra.profile.pins"
+  /// Profiles made in Astra (not the Plex account).
+  private var locals: [PlexHomeUser] = []
+  /// Hashed PINs, by profile key (kept on this device).
+  @ObservationIgnored private var pins: [String: String] = [:]
+  @ObservationIgnored private var watchStores: [String: LocalWatchStore] = [:]
   /// Shown once per launch at most.
   @ObservationIgnored private var askedThisLaunch = false
 
@@ -54,10 +65,16 @@ final class ProfilesModel {
     {
       looks = saved
     }
-    // The last list, so faces show at once before plex.tv answers.
-    if let data = defaults.data(forKey: Self.usersKey), let saved = try? JSONDecoder().decode([SavedUser].self, from: data) {
-      users = saved.map(\.user)
+    pins = defaults.dictionary(forKey: Self.pinsKey) as? [String: String] ?? [:]
+    if let data = defaults.data(forKey: Self.localsKey), let saved = try? JSONDecoder().decode([SavedUser].self, from: data) {
+      locals = saved.map(\.user)
     }
+    // The last owner, so faces show at once before plex.tv answers (Plex
+    // Home members from before 2026-12-07 are dropped).
+    if let data = defaults.data(forKey: Self.usersKey), let saved = try? JSONDecoder().decode([SavedUser].self, from: data) {
+      owner = saved.map(\.user).first { $0.admin }
+    }
+    rebuildUsers()
     for key in looks.filter(\.value.hasPhoto).map(\.key) {
       photos[key] = try? Data(contentsOf: Self.photoURL(key))
     }
@@ -69,6 +86,53 @@ final class ProfilesModel {
 
   var current: PlexHomeUser? {
     users.first { $0.id == currentID } ?? users.first { $0.admin }
+  }
+
+  /// The Plex account's own profile.
+  private var owner: PlexHomeUser? = nil
+
+  static func isLocal(_ user: PlexHomeUser) -> Bool { !user.admin }
+
+  private func rebuildUsers() {
+    let me = owner ?? PlexHomeUser(id: 0, uuid: "owner", title: "Me", admin: true)
+    users = [me] + locals.map { user in
+      var user = user
+      user.protected = pins[user.key] != nil
+      return user
+    }
+    if var first = users.first {
+      first.protected = pins[first.key] != nil
+      users[0] = first
+    }
+    if let data = try? JSONEncoder().encode(users.map(SavedUser.init)) {
+      UserDefaults.standard.set(data, forKey: Self.usersKey)
+    }
+  }
+
+  /// Where `user`'s progress and watched marks are kept (nil: the Plex account, which uses Plex's).
+  func watchStore(for user: PlexHomeUser?) -> LocalWatchStore? {
+    guard let user, Self.isLocal(user) else { return nil }
+    if let store = watchStores[user.key] { return store }
+    let store = LocalWatchStore(profileKey: user.key, url: LocalWatchStore.fileURL(for: user.key))
+    watchStores[user.key] = store
+    return store
+  }
+
+  // MARK: - PINs (kept on this device)
+
+  func checkPIN(_ pin: String, for user: PlexHomeUser) -> Bool {
+    guard let saved = pins[user.key] else { return true }
+    return saved == Self.hash(pin, key: user.key)
+  }
+
+  func setPIN(_ pin: String, for user: PlexHomeUser) {
+    pins[user.key] = pin.isEmpty ? nil : Self.hash(pin, key: user.key)
+    UserDefaults.standard.set(pins, forKey: Self.pinsKey)
+    rebuildUsers()
+  }
+
+  private static func hash(_ pin: String, key: String) -> String {
+    SHA256.hash(data: Data("astra-profile|\(key)|\(pin)".utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
   /// The tag on this profile's saved library index and Continue Watching
@@ -160,16 +224,17 @@ final class ProfilesModel {
 
   // MARK: - List
 
-  /// Reads the Plex Home. With nothing new (offline), the saved list stays.
+  /// Reads the Plex account's name and face for the first profile. With
+  /// nothing new (offline), the saved one stays.
   func refresh(using client: PlexHomeClient, token: String) async {
-    guard !Demo.isOn, let list = try? await client.users(token: token), !list.isEmpty else { return }
-    users = list
-    if currentID == nil || !list.contains(where: { $0.id == currentID }) {
-      currentID = list.first { $0.admin }?.id ?? list.first?.id
-      UserDefaults.standard.set(currentID, forKey: Self.currentKey)
+    guard !Demo.isOn else { return }
+    if let list = try? await client.users(token: token), let admin = list.first(where: { $0.admin }) {
+      owner = admin
     }
-    if let data = try? JSONEncoder().encode(list.map(SavedUser.init)) {
-      UserDefaults.standard.set(data, forKey: Self.usersKey)
+    rebuildUsers()
+    if currentID == nil || !users.contains(where: { $0.id == currentID }) {
+      currentID = users.first?.id
+      UserDefaults.standard.set(currentID, forKey: Self.currentKey)
     }
   }
 
@@ -188,17 +253,46 @@ final class ProfilesModel {
 
   func setSwitching(_ id: Int?) { switching = id }
 
-  func setProtected(_ protected: Bool, for user: PlexHomeUser) {
-    guard let index = users.firstIndex(where: { $0.id == user.id }) else { return }
-    users[index].protected = protected
+  /// A new profile kept inside Astra.
+  func addLocal(named name: String) -> PlexHomeUser {
+    let user = PlexHomeUser(
+      id: -Int.random(in: 1...999_999_999), uuid: "local-\(UUID().uuidString)", title: name, restricted: true)
+    if Demo.isOn {
+      users.append(user)
+      return user
+    }
+    locals.append(user)
+    saveLocals()
+    rebuildUsers()
+    return user
   }
 
-  func added(_ user: PlexHomeUser) {
-    if !users.contains(where: { $0.id == user.id }) { users.append(user) }
+  /// Deletes a profile kept inside Astra, with its watch history on this device.
+  func removeLocal(_ user: PlexHomeUser) {
+    guard Self.isLocal(user) else { return }
+    locals.removeAll { $0.id == user.id }
+    saveLocals()
+    pins[user.key] = nil
+    UserDefaults.standard.set(pins, forKey: Self.pinsKey)
+    watchStores[user.key] = nil
+    try? FileManager.default.removeItem(at: LocalWatchStore.fileURL(for: user.key))
+    try? FileManager.default.removeItem(at: Self.photoURL(user.key))
+    photos[user.key] = nil
+    looks[user.key] = nil
+    if let data = try? JSONEncoder().encode(looks) { UserDefaults.standard.set(data, forKey: Self.looksKey) }
+    rebuildUsers()
+  }
+
+  private func saveLocals() {
+    if let data = try? JSONEncoder().encode(locals.map(SavedUser.init)) {
+      UserDefaults.standard.set(data, forKey: Self.localsKey)
+    }
   }
 
   func signedOut() {
-    users = []
+    // Profiles made in Astra stay on this device; the account's own face goes.
+    owner = nil
+    rebuildUsers()
     currentID = nil
     showPicker = false
     pinFor = nil
