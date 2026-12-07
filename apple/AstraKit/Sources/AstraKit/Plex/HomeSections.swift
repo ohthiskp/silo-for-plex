@@ -49,7 +49,7 @@ public enum HomeSections {
     return items.filter { !$0.isCatalogOnly && seen.insert($0.tmdbKey ?? $0.ratingKey).inserted }
   }
 
-  /// Every title once, Plex or not (KP, 2026-11-08: "bring back cineby"):
+  /// Every title once, Plex or not (KP, 2026-11-08):
   /// streaming pages list the service's whole popular catalogue.
   public static func unique(_ items: [PlexMetadata]) -> [PlexMetadata] {
     var seen = Set<String>()

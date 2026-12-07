@@ -38,8 +38,8 @@ Source of truth, in order: KP's latest instruction → the mockups in `docs/desi
   Top Trending (Movies | Series) → Recently Released (Movies | Series) → All-Time Greats (Movies | Series).
   Each switch has its own state. "Top Trending" everywhere (never "Top 10"); no View All buttons.
   No title twice across rows (dedupe by type + TMDB id, `LibraryStore.homeRecent/homeGreats`).
-- **Sources (KP, 2026-11-08 "bring back cineby"):** For You's hero, Top Trending, Recently Released and
-  All-Time Greats come from cineby.tech, filled from TMDB. Service pages show the full TMDB lists.
+- **Sources (KP, 2026-12-07, TMDB only):** For You's hero and Top Trending follow TMDB trending week;
+  Recently Released and All-Time Greats are TMDB lists. Service pages show the full TMDB lists.
   Plex titles play; others show Play greyed. Never filter Home to Plex-only.
 - **Hero:** one title at a time, never glitchy; swipe follows the finger, stretching-pill dots, no arrows,
   no auto-advance. White Apple TV-style Play + round grey glass "+" (Plex Watchlist); a tap elsewhere opens Details.

@@ -421,7 +421,7 @@ public struct TMDBClient: Sendable {
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.timeoutInterval = 12
     var (data, response) = try await transport.send(request)
-    // Home sends bursts (every service tab, artwork, cineby lookups). TMDB
+    // Home sends bursts (every service tab, artwork, trending lookups). TMDB
     // answers 429 when it's too many: wait as told (at most 3 s) and ask
     // once more, instead of leaving the row or card empty.
     if response.statusCode == 429 {
@@ -536,7 +536,7 @@ public enum TrendingHero {
     return out
   }
 
-  /// The For You hero, like cineby's "Top content today": TMDB's trending
+  /// The For You hero, "Top content today": TMDB's trending
   /// titles in order, each once. Ones on the server come from `index` (so
   /// they play); the rest are TMDB-only and show a greyed-out Play.
   public static func today(

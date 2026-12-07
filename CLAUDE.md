@@ -84,7 +84,7 @@ Hard rules:
   Settings at the right; streaming circles down the left of Home;
   no hover expand, no sliding indicator. iPhone tabs are customizable (Home and Library always stay).
 - Home (4.0): Hero, Continue Watching, Top Trending, Recently Released, All-Time Greats, each with its own
-  Movies | Series switch; full cineby/TMDB lists (titles not on Plex show greyed Play); no View All.
+  Movies | Series switch; full TMDB lists (titles not on Plex show greyed Play); no View All.
 - One hero at a time; no duplicate titles across rows; streaming switcher is a top glass pill on iPhone, circles down the left on Mac and Apple TV.
 - Details opens as a stacked card with an X. Long-press a title for Details/Play/Download/Mark/Go to.
 - iPhone player is landscape, Infuse-style, double-tap ±10 s, swipe left side = brightness and
@@ -105,7 +105,7 @@ Hard rules:
 ## Testing requirements
 
 - New AstraKit logic ships with an XCTest in `apple/AstraKit/Tests/`; bug fixes start with a failing test.
-- HTTP is mocked through `HTTPTransport`; no live Plex/TMDB/cineby calls in tests.
+- HTTP is mocked through `HTTPTransport`; no live Plex/TMDB calls in tests.
 - UI behaviour with a test hook goes in `apple/AstraiOSUITests/` (use the `Demo.swift` launch flags).
 - CI is the build: `astra-swiftui-macos` must be green on the head commit. KP's Mac checkout is
   `~/Developer/silo-for-plex` (`cd apple && xcodegen generate && open Astra.xcodeproj`).
