@@ -62,26 +62,20 @@ final class PlexHomeTests: XCTestCase {
   }
 
   func testAddProfileCreatesTheUserThenSharesEveryLibrary() async throws {
-    let server = """
-      <MediaContainer><Server name="Omega" machineIdentifier="srv">
-      <Section id="901" key="1" title="Movies" type="movie"/>
-      <Section id="902" key="2" title="TV Shows" type="show"/>
-      </Server></MediaContainer>
-      """
     let transport = FakeTransport { request in
       switch (request.httpMethod, request.url?.path) {
       case ("POST", "/api/home/users"):
         let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems
         XCTAssertEqual(query?.first { $0.name == "title" }?.value, "Sam")
         return (201, Data(#"<User id="77" title="Sam" restricted="1"/>"#.utf8))
-      case ("GET", "/api/servers/srv"):
-        return (200, Data(server.utf8))
-      case ("POST", "/api/servers/srv/shared_servers"):
+      case ("GET", "/api/v2/servers/srv"):
+        return (200, Data(#"{"name":"Omega","librarySections":[{"id":901,"key":1},{"id":"902","key":2}]}"#.utf8))
+      case ("POST", "/api/v2/shared_servers"):
         let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
-        let shared = body?["shared_server"] as? [String: Any]
-        XCTAssertEqual(shared?["library_section_ids"] as? [Int], [901, 902])
-        XCTAssertEqual(shared?["invited_id"] as? Int, 77)
-        return (200, Data())
+        XCTAssertEqual(body?["machineIdentifier"] as? String, "srv")
+        XCTAssertEqual(body?["librarySectionIds"] as? [Int], [901, 902])
+        XCTAssertEqual(body?["invitedId"] as? Int, 77)
+        return (201, Data("{}".utf8))
       default:
         XCTFail("unexpected \(request.httpMethod ?? "") \(request.url?.path ?? "")")
         return (404, Data())
@@ -95,8 +89,10 @@ final class PlexHomeTests: XCTestCase {
 
   func testShareWithNoLibrariesSharesNothing() async {
     let transport = FakeTransport { request in
-      XCTAssertEqual(request.url?.path, "/api/servers/srv")
-      return (200, Data("<MediaContainer><Server name=\"Omega\"/></MediaContainer>".utf8))
+      XCTAssertEqual(request.httpMethod ?? "GET", "GET")
+      return request.url?.path == "/api/v2/servers/srv"
+        ? (200, Data(#"{"name":"Omega","librarySections":[]}"#.utf8))
+        : (200, Data("<MediaContainer><Server name=\"Omega\"/></MediaContainer>".utf8))
     }
     do {
       try await PlexHomeClient(info: testInfo, transport: transport)
@@ -105,7 +101,25 @@ final class PlexHomeTests: XCTestCase {
     } catch {
       XCTAssertEqual(error as? PlexHomeError, .noLibraries)
     }
-    XCTAssertEqual(transport.requests.count, 1)
+    // v2 then v1 each read the server; neither shares.
+    XCTAssertEqual(transport.requests.map(\.url?.path), ["/api/v2/servers/srv", "/api/servers/srv"])
+  }
+
+  func testShareFallsBackToV1WhenV2Is404() async throws {
+    let server = #"<MediaContainer><Server name="Omega"><Section id="901" key="1"/></Server></MediaContainer>"#
+    let transport = FakeTransport { request in
+      switch (request.httpMethod, request.url?.path) {
+      case (_, "/api/v2/servers/srv"): return (404, Data())
+      case ("GET", "/api/servers/srv"): return (200, Data(server.utf8))
+      case ("POST", "/api/servers/srv/shared_servers"): return (200, Data())
+      default:
+        XCTFail("unexpected \(request.url?.path ?? "")")
+        return (404, Data())
+      }
+    }
+    try await PlexHomeClient(info: testInfo, transport: transport)
+      .shareServer(serverID: "srv", userID: 77, ownerToken: "owner")
+    XCTAssertEqual(transport.requests.count, 3)
   }
 
   func testAttributeMatchesWholeNamesOnly() {

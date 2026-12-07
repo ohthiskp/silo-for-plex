@@ -179,6 +179,39 @@ public struct PlexHomeClient: Sendable {
   /// server shows up in their resources. Used when a profile is added and
   /// when switching to one that can't see the server yet.
   public func shareServer(serverID: String, userID: Int, ownerToken: String) async throws {
+    // plex.tv's v2 sharing first (what Plex's own apps use now); the v1
+    // endpoints answered 404 for KP on 2026-12-07.
+    do {
+      try await shareServerV2(serverID: serverID, userID: userID, ownerToken: ownerToken)
+    } catch let v2Error {
+      do {
+        try await shareServerV1(serverID: serverID, userID: userID, ownerToken: ownerToken)
+      } catch {
+        throw v2Error
+      }
+    }
+  }
+
+  public static let v2Base = URL(string: "https://plex.tv/api/v2")!
+
+  func shareServerV2(serverID: String, userID: Int, ownerToken: String) async throws {
+    var info = URLRequest(url: Self.v2Base.appending(plexPath: "/servers/\(serverID)"))
+    info.apply(headers: self.info.headers(token: ownerToken))
+    info.setValue("application/json", forHTTPHeaderField: "Accept")
+    let sectionIDs = Self.v2SectionIDs(in: try await send(info))
+    guard !sectionIDs.isEmpty else { throw PlexHomeError.noLibraries }
+
+    var share = URLRequest(url: Self.v2Base.appending(plexPath: "/shared_servers"))
+    share.httpMethod = "POST"
+    share.apply(headers: self.info.headers(token: ownerToken))
+    share.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    share.setValue("application/json", forHTTPHeaderField: "Accept")
+    share.httpBody = try JSONSerialization.data(withJSONObject: Self.v2ShareBody(
+      serverID: serverID, sectionIDs: sectionIDs, userID: userID))
+    _ = try await send(share)
+  }
+
+  func shareServerV1(serverID: String, userID: Int, ownerToken: String) async throws {
     // The server's library ids on plex.tv (not the server's own keys).
     var sections = URLRequest(url: Self.v1Base.appending(plexPath: "/servers/\(serverID)"))
     sections.apply(headers: info.headers(token: ownerToken))
@@ -193,6 +226,26 @@ public struct PlexHomeClient: Sendable {
     share.httpBody = try JSONSerialization.data(withJSONObject: Self.shareBody(
       serverID: serverID, sectionIDs: sectionIDs, userID: userID))
     _ = try await send(share)
+  }
+
+  /// plex.tv v2's server info: `librarySections: [{id, key, title}]`.
+  static func v2SectionIDs(in data: Data) -> [Int] {
+    guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let sections = object["librarySections"] as? [[String: Any]]
+    else { return [] }
+    return sections.compactMap { ($0["id"] as? Int) ?? ($0["id"] as? String).flatMap(Int.init) }
+  }
+
+  static func v2ShareBody(serverID: String, sectionIDs: [Int], userID: Int) -> [String: Any] {
+    [
+      "machineIdentifier": serverID,
+      "librarySectionIds": sectionIDs,
+      "invitedId": userID,
+      "settings": [
+        "allowSync": true, "allowCameraUpload": false, "allowChannels": false, "allowTuners": 0,
+        "allowSubtitleAdmin": false, "filterMovies": "", "filterTelevision": "", "filterMusic": "",
+      ],
+    ]
   }
 
   static func shareBody(serverID: String, sectionIDs: [Int], userID: Int) -> [String: Any] {
