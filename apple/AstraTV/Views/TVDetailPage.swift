@@ -139,6 +139,9 @@ struct TVDetailPage: View {
     .ignoresSafeArea(edges: .top)
     .defaultFocus($playFocused, true, priority: .userInitiated)
     .task(id: seed.ratingKey) { await load() }
+    .onChange(of: library.playStateRevision) { _, _ in
+      Task { await refreshPlayState() }
+    }
     .task(id: shown.ratingKey) {
       let key = shown.type == .episode ? shown.grandparentRatingKey : shown.type == .season ? shown.parentRatingKey : nil
       guard let key, parentShow?.ratingKey != key else { return }
@@ -285,13 +288,16 @@ struct TVDetailPage: View {
     return episodes.first { ($0.viewOffset ?? 0) > 0 }
   }
 
-  private var resumeProgress: Double? { resumeTarget?.progress }
+  private var resumeProgress: Double? { resumeTarget.flatMap { library.progress($0) } }
 
   /// "2h 21m left".
   private var timeLeft: String? {
-    guard let target = resumeTarget, let offset = target.viewOffset, offset > 0, let duration = target.duration,
-      duration > offset
+    // The progress shown (a change made here first), so marking watched clears it at once.
+    guard let target = resumeTarget, let fraction = library.progress(target), let duration = target.duration,
+      duration > 0
     else { return nil }
+    let offset = Int(Double(duration) * fraction)
+    guard duration > offset else { return nil }
     let minutes = max(1, (duration - offset) / 60_000)
     return (minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m") + " left"
   }
@@ -299,11 +305,11 @@ struct TVDetailPage: View {
   /// "Play", "Resume", or a show's next episode ("Play S1 E3").
   private var playLabel: String {
     if let focus {
-      let verb = focus.progress != nil ? "Resume" : "Play"
+      let verb = library.progress(focus) != nil ? "Resume" : "Play"
       guard let label = focus.episodeLabel else { return verb }
       return "\(verb) \(label.replacingOccurrences(of: " · ", with: " "))"
     }
-    if shown.type == .movie || shown.type == .episode { return shown.progress != nil ? "Resume" : "Play" }
+    if shown.type == .movie || shown.type == .episode { return library.progress(shown) != nil ? "Resume" : "Play" }
     if let next = episodes.first(where: { ($0.viewOffset ?? 0) > 0 }) ?? episodes.first(where: { !$0.isWatched }),
       let label = next.episodeLabel
     {
@@ -487,6 +493,30 @@ struct TVDetailPage: View {
     }
   }
 
+  /// The title and the picked season read again after a watched change or
+  /// playback (KP, 2026-12-07), keeping the season and episode on screen:
+  /// the Resume point, rings and next episode follow without reopening.
+  private func refreshPlayState() async {
+    guard let current = item, !current.isCatalogOnly else { return }
+    if let full = try? await library.details(current.ratingKey, refresh: true) { item = full }
+    let show: String? =
+      switch current.type {
+      case .show: current.ratingKey
+      case .season: current.parentRatingKey
+      case .episode: current.grandparentRatingKey
+      default: nil
+      }
+    if let show, !seasons.isEmpty, let all = try? await library.children(of: show) {
+      let keep = selectedSeason?.ratingKey
+      seasons = SeasonList.visible(all.filter { $0.type == .season }, showSpecials: showSpecials, keeping: keep)
+      if let keep, let fresh = seasons.first(where: { $0.ratingKey == keep }) { selectedSeason = fresh }
+    }
+    if let season = selectedSeason, let list = try? await library.children(of: season.ratingKey) {
+      episodes = list
+      if let picked = focus, let fresh = list.first(where: { $0.ratingKey == picked.ratingKey }) { focus = fresh }
+    }
+  }
+
   /// The show's seasons, opened on `season` (else the first one not watched
   /// yet) with `episode` picked (else the one to watch next).
   private func loadSeasons(show: String, season: String?, episode: String?) async throws {
@@ -552,7 +582,7 @@ private struct TVEpisodeLabel: View {
         .clipShape(RoundedRectangle(cornerRadius: TVLayout.radius, style: .continuous))
         .watchedLook(library.isWatched(item), corner: TVLayout.radius, mark: 32, inset: 18)
         .overlay(alignment: .bottom) {
-          if let progress = item.progress { TVProgressLine(value: progress).padding(14) }
+          if let progress = library.progress(item) { TVProgressLine(value: progress).padding(14) }
         }
         .overlay(
           RoundedRectangle(cornerRadius: TVLayout.radius, style: .continuous)
