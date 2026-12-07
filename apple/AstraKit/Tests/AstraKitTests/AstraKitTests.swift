@@ -1366,57 +1366,16 @@ final class PauseTests: XCTestCase {
   }
 }
 
-final class CinebyTrendingTests: XCTestCase {
-  func testParsesLinksInPageOrderOnce() {
-    let html = #"<a href="/movie/1226863/watch">a</a><a href="/tv/76479/watch">b</a><a href="/movie/1226863/watch">a</a><img src="/movie/12x"><a href='/movie/83533?x=1'>c</a>"#
-    let entries = CinebyTrending.parse(html)
-    XCTAssertEqual(entries.map(\.id), ["movie:1226863", "tv:76479", "movie:83533"])
-  }
-
-  func testFetchSendsABrowserAgentAndFailsOnBadStatus() async throws {
-    let ok = FakeTransport { _ in (200, Data(#"<a href="/tv/5/watch">"#.utf8)) }
-    let entries = try await CinebyTrending.fetch(transport: ok)
-    XCTAssertEqual(entries.map(\.id), ["tv:5"])
-    XCTAssertTrue(ok.requests.first?.value(forHTTPHeaderField: "User-Agent")?.contains("Mozilla") == true)
-
-    let blocked = FakeTransport { _ in (403, Data()) }
-    do {
-      _ = try await CinebyTrending.fetch(transport: blocked)
-      XCTFail("a blocked page should throw so TMDB is used instead")
-    } catch {}
-  }
-
-  func testParsesTitlesAndPostersFromTheCards() {
-    let html = """
-      <a href="https://cineby.tech/movie/1226863/watch" style="display:block">
-                    <img src="https://image.tmdb.org/t/p/w185/eJGWx219ZcEMVQJhAgMiqo8tYY.jpg" alt="The Super Mario Galaxy Movie" width="185">
-                    <span>The Super Mario Galaxy Movie</span></a><a href="https://cineby.tech/tv/76479/watch" style="x"><img src="https://image.tmdb.org/t/p/w185/b.jpg" alt="Tom &amp; Jerry&#39;s" ></a>
-      """
-    let entries = CinebyTrending.parse(html)
-    XCTAssertEqual(entries.map(\.id), ["movie:1226863", "tv:76479"])
-    XCTAssertEqual(entries[0].title, "The Super Mario Galaxy Movie")
-    XCTAssertEqual(entries[0].posterPath, "/eJGWx219ZcEMVQJhAgMiqo8tYY.jpg")
-    XCTAssertEqual(entries[1].title, "Tom & Jerry's")
-    XCTAssertEqual(entries[1].item?.asMetadata.thumb, "https://image.tmdb.org/t/p/w342/b.jpg")
-  }
-
+final class TrendingSnapshotTests: XCTestCase {
   func testTrendingSnapshotRoundTrips() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let url = TrendingSnapshot.url(in: folder)
     let item = TMDBItem(tmdbID: 7, kind: .tv, title: "T", year: 2026, overview: "o", rating: 7.5, posterPath: "/p", backdropPath: "/b")
-    try TrendingSnapshot(savedAt: Date(), items: [item], details: [item.id: item]).save(to: url)
+    try TrendingSnapshot(savedAt: Date(), items: [item]).save(to: url)
     let loaded = try XCTUnwrap(TrendingSnapshot.load(from: url))
     XCTAssertEqual(loaded.items, [item])
     XCTAssertTrue(loaded.isFresh())
     XCTAssertFalse(loaded.isFresh(now: Date().addingTimeInterval(7200)))
-  }
-
-  func testMergeKeepsCinebyFirstAndFillsFromTMDB() {
-    func item(_ id: Int, _ kind: TMDBItem.Kind = .movie) -> TMDBItem {
-      TMDBItem(tmdbID: id, kind: kind, title: "x", year: nil, overview: nil, rating: nil, posterPath: "/p", backdropPath: nil)
-    }
-    let merged = CinebyTrending.merge([item(3), item(1, .tv)], fill: [item(1, .tv), item(9), item(3)])
-    XCTAssertEqual(merged.map(\.id), ["movie:3", "tv:1", "movie:9"])
   }
 }
 
@@ -1942,48 +1901,19 @@ final class ConnectionKindTests: XCTestCase {
   }
 }
 
-final class CinebySectionsTests: XCTestCase {
-  func testSplitsRowsByHeading() {
-    let html = """
-      <a href="/movie/9/watch">x</a>
-      <h2 class="t">Trending <span>Now</span></h2><a href="/movie/1/watch"></a><a href="/tv/2"></a>
-      <h2>Top Rated Movies</h2><a href="/movie/3/watch"></a>
-      <h3>New Releases</h3><a href="/tv/4/"></a><a href="/movie/5/watch"></a>
-      <h2>Empty</h2>
-      """
-    let sections = CinebyTrending.sections(html)
-    XCTAssertEqual(sections.map(\.title), ["Trending Now", "Top Rated Movies", "New Releases"])
-    XCTAssertEqual(CinebyTrending.section(sections, matching: CinebyTrending.greatsKeywords)?.map(\.id), ["movie:3"])
-    XCTAssertEqual(
-      CinebyTrending.section(sections, matching: CinebyTrending.recentKeywords)?.map(\.id), ["tv:4", "movie:5"])
-    XCTAssertNil(CinebyTrending.section(sections, matching: ["anime"]))
-  }
-
-  func testCinebyRowsSnapshotRoundTripsAndAges() throws {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("astra-\(UUID().uuidString)/CinebyRows.json")
+final class ForYouRowsSnapshotTests: XCTestCase {
+  func testForYouRowsSnapshotRoundTripsAndAges() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("astra-\(UUID().uuidString)/ForYouRows.json")
     let movie = TMDBItem(tmdbID: 1, kind: .movie, title: "One", year: 2025)
     let show = TMDBItem(tmdbID: 2, kind: .tv, title: "Two", year: 1999)
-    let saved = CinebyRowsSnapshot(savedAt: Date(timeIntervalSince1970: 1000), recent: [movie], greats: [show, movie])
+    let saved = ForYouRowsSnapshot(savedAt: Date(timeIntervalSince1970: 1000), recent: [movie], greats: [show, movie])
     try saved.save(to: url)
-    let loaded = try XCTUnwrap(CinebyRowsSnapshot.load(from: url))
+    let loaded = try XCTUnwrap(ForYouRowsSnapshot.load(from: url))
     XCTAssertEqual(loaded.recent.map(\.id), ["movie:1"])
     XCTAssertEqual(loaded.greats.map(\.id), ["tv:2", "movie:1"])
-    XCTAssertEqual(Set(loaded.known.keys), ["movie:1", "tv:2"])
     XCTAssertTrue(loaded.isFresh(now: Date(timeIntervalSince1970: 1000 + 3600)))
-    XCTAssertFalse(loaded.isFresh(now: Date(timeIntervalSince1970: 1000 + CinebyRowsSnapshot.freshFor + 1)))
-    XCTAssertTrue(CinebyRowsSnapshot(savedAt: Date(), recent: [], greats: []).isEmpty)
-  }
-
-  func testSkipsAStreamingServicesOwnRows() {
-    let html = """
-      <h2>New on Netflix</h2><a href="/tv/7"></a>
-      <h2>Best of Prime Video</h2><a href="/movie/8/watch"></a>
-      <h2>Latest Movies</h2><a href="/movie/5/watch"></a>
-      <h2>All-Time Greats</h2><a href="/movie/3/watch"></a>
-      """
-    let sections = CinebyTrending.sections(html)
-    XCTAssertEqual(CinebyTrending.section(sections, matching: CinebyTrending.recentKeywords)?.map(\.id), ["movie:5"])
-    XCTAssertEqual(CinebyTrending.section(sections, matching: CinebyTrending.greatsKeywords)?.map(\.id), ["movie:3"])
+    XCTAssertFalse(loaded.isFresh(now: Date(timeIntervalSince1970: 1000 + ForYouRowsSnapshot.freshFor + 1)))
+    XCTAssertTrue(ForYouRowsSnapshot(savedAt: Date(), recent: [], greats: []).isEmpty)
   }
 }
 
