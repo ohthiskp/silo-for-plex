@@ -208,6 +208,13 @@
     private var evaluationQueued = false
     private var waiter: ModeSwitchWaiter?
 
+    /// The window's display manager, or nil where UIKit doesn't provide one
+    /// (the tvOS simulator throws on `avDisplayManager`).
+    private static func displayManager(of window: UIWindow?) -> AVDisplayManager? {
+      guard let window, window.responds(to: Selector(("avDisplayManager"))) else { return nil }
+      return window.avDisplayManager
+    }
+
     func scheduleEvaluation(_ evaluate: @escaping () -> Void) {
       guard !evaluationQueued else { return }
       evaluationQueued = true
@@ -218,7 +225,7 @@
     }
 
     func commit(_ plan: TVDisplayPlan?, on window: UIWindow) {
-      let manager = window.avDisplayManager
+      guard let manager = Self.displayManager(of: window) else { return }
       guard let plan, manager.isDisplayCriteriaMatchingEnabled else {
         clear(on: window)
         return
@@ -243,7 +250,7 @@
     }
 
     func clear(on window: UIWindow?) {
-      let manager = window?.avDisplayManager
+      let manager = Self.displayManager(of: window)
       guard Self.committedKey != nil || manager?.preferredDisplayCriteria != nil else { return }
       manager?.preferredDisplayCriteria = nil
       Self.committedKey = nil
@@ -251,11 +258,10 @@
     }
 
     func awaitSwitch(on window: UIWindow?, extraDelayMs: Int, completion: @escaping () -> Void) {
-      guard let window else {
+      guard let manager = Self.displayManager(of: window) else {
         completion()
         return
       }
-      let manager = window.avDisplayManager
       let expectStart = writePending
       if !expectStart, !manager.isDisplayModeSwitchInProgress {
         completion()
