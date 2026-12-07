@@ -382,7 +382,7 @@ struct TVPosterCard: View {
         }
         .watchedLook(library.isWatched(item), corner: 12, mark: 30, inset: 16)
         .overlay(alignment: .bottom) {
-          if let progress = item.progress { TVProgressLine(value: progress).padding(10) }
+          if let progress = library.progress(item) { TVProgressLine(value: progress).padding(10) }
         }
         TVCardCaption(title: item.displayTitle, subtitle: item.year.map(String.init), width: width)
       }
@@ -420,7 +420,7 @@ struct TVLandscapeCard: View {
           }
         }
         .overlay(alignment: .bottom) {
-          if let progress = item.progress { TVProgressLine(value: progress).padding(12) }
+          if let progress = library.progress(item) { TVProgressLine(value: progress).padding(12) }
         }
         TVCardCaption(
           title: title ?? item.displayTitle,

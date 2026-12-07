@@ -1748,35 +1748,99 @@ final class LibraryStore {
     }
   }
 
-  /// Watched state changed in this session, shown at once while the server catches up.
-  private(set) var watchedOverrides: [String: Bool] = [:]
+  // MARK: Watched state and progress (KP, 2026-12-07: "watched and unwatched
+  // don't work smoothly", a finished movie stayed in Continue Watching)
+
+  /// A change made in this session, shown everywhere at once while the server
+  /// catches up: marked watched / unwatched, or the position the player closed at.
+  struct PlayStateChange: Equatable {
+    enum Kind: Equatable {
+      case watched(Bool)
+      /// 0…1 of the way through, from the player that just closed.
+      case position(Double)
+    }
+    var kind: Kind
+    /// Later changes win (an episode marked after its show was).
+    var order: Int
+  }
+
+  /// Changes made here, by rating key. They win over the server's copy of a
+  /// title that some row or page loaded earlier.
+  private(set) var playStateChanges: [String: PlayStateChange] = [:]
+  @ObservationIgnored private var playStateOrder = 0
+
+  /// Bumped once the server has a new watched state or position and the
+  /// caches are cleared, so an open Details page reads its title and
+  /// episodes again (Resume point, season rings, next episode).
+  private(set) var playStateRevision = 0
+
+  private func record(_ kind: PlayStateChange.Kind, for key: String) {
+    playStateOrder += 1
+    playStateChanges[key] = PlayStateChange(kind: kind, order: playStateOrder)
+  }
+
+  /// The newest change that applies to `item`: its own, or a whole season or
+  /// show marked watched / unwatched.
+  private func latestChange(for item: PlexMetadata) -> PlayStateChange? {
+    var best = playStateChanges[item.ratingKey]
+    for key in [item.parentRatingKey, item.grandparentRatingKey].compactMap({ $0 }) {
+      guard let change = playStateChanges[key], case .watched = change.kind else { continue }
+      if change.order > (best?.order ?? -1) { best = change }
+    }
+    return best
+  }
 
   /// The watched state to show: a change made here wins over the server's copy.
   func isWatched(_ item: PlexMetadata) -> Bool {
-    watchedOverrides[item.ratingKey] ?? item.isWatched
+    switch latestChange(for: item)?.kind {
+    case .watched(let watched): watched
+    case .position: false
+    case nil: item.isWatched
+    }
   }
 
-  /// Astra: flips the checkmark immediately (KP: Mark Watched felt delayed),
-  /// then tells the server; Home refreshes in the background. On failure the
-  /// old state comes back.
+  /// The progress bar to show (0…1), nil for none: marking watched or
+  /// unwatched clears it at once, and a title just played shows where it stopped.
+  func progress(_ item: PlexMetadata) -> Double? {
+    switch latestChange(for: item)?.kind {
+    case .watched: nil
+    case .position(let fraction): fraction
+    case nil: item.progress
+    }
+  }
+
+  /// Takes `key` off Continue Watching at once, with any episode of it when it
+  /// is a show or season.
+  private func dropFromContinueWatching(_ key: String) {
+    let kept = continueWatching.filter {
+      $0.ratingKey != key && $0.parentRatingKey != key && $0.grandparentRatingKey != key
+    }
+    if kept.count != continueWatching.count { setContinueWatching(kept) }
+  }
+
+  /// Astra: flips the eye, rings and progress at once everywhere (and takes
+  /// the title off Continue Watching), then tells the server. Afterwards only
+  /// Continue Watching and the open Details page are read again, not all of
+  /// Home. On failure the old state comes back.
   func setWatched(_ item: PlexMetadata, watched: Bool) async {
-    let before = watchedOverrides[item.ratingKey]
-    watchedOverrides[item.ratingKey] = watched
+    let key = item.ratingKey
+    let before = playStateChanges[key]
+    let beforeContinue = continueWatching
+    record(.watched(watched), for: key)
+    dropFromContinueWatching(key)
     do {
       if watched {
-        try await client.markWatched(ratingKey: item.ratingKey)
+        try await client.markWatched(ratingKey: key)
       } else {
-        try await client.markUnwatched(ratingKey: item.ratingKey)
+        try await client.markUnwatched(ratingKey: key)
       }
-      detailCache[item.ratingKey] = nil
-      if let parent = item.parentRatingKey { detailCache[parent] = nil }
-      if let show = item.grandparentRatingKey { detailCache[show] = nil }
-      forgetChildren()
-      spawn { [weak self] in await self?.loadHome() }
     } catch {
-      watchedOverrides[item.ratingKey] = before
+      playStateChanges[key] = before
+      setContinueWatching(beforeContinue)
       homeError = describe(error)
+      return
     }
+    await refreshPlayState(for: item)
   }
 
   /// Astra (KP, 2026-11-07): the card goes at once; Plex is told after. On
@@ -1819,27 +1883,61 @@ final class LibraryStore {
     ContinueWatchingSnapshot.removeAll(in: indexFolder.deletingLastPathComponent())
   }
 
-  /// Called when the player closes, so Continue Watching shows the new position.
+  /// Kept progress reached the server (sent later, after being offline).
   func playbackEnded(ratingKey: String) {
-    detailCache[ratingKey] = nil
-    forgetChildren()
-    // Performance audit (2026-11-10): only Continue Watching changes when
-    // the player closes. Reloading all of Home also asked the server for its
-    // hub rows and library list, which Home doesn't show, right as the
-    // player's own final progress report goes out.
-    spawn { [weak self] in await self?.refreshAfterPlayback(ratingKey: ratingKey) }
+    spawn { [weak self] in await self?.refreshPlayState(ratingKey: ratingKey) }
   }
 
-  /// Continue Watching read again from the server, and the title's hero
-  /// card (its Resume button) if it is in a hero. A failed read keeps what
-  /// is on screen.
-  private func refreshAfterPlayback(ratingKey: String) async {
+  /// The player closed. Continue Watching, rings and progress bars change at
+  /// once; Plex is read again only after the player's last progress report
+  /// (`reported`) has reached it, since reading first showed the old state.
+  /// A title watched to the end (see `PlaybackCompletion`) is marked watched
+  /// even if the server's own threshold didn't catch it (closed in the
+  /// credits, or a server set above 90%).
+  func playbackEnded(ratingKey: String, fraction: Double?, finished: Bool, reported: Task<Void, Never>?) {
+    if finished {
+      record(.watched(true), for: ratingKey)
+      dropFromContinueWatching(ratingKey)
+    } else if let fraction, fraction > 0.005 {
+      record(.position(min(1, fraction)), for: ratingKey)
+    }
+    spawn { [weak self] in
+      await reported?.value
+      guard let self, !self.isClosed else { return }
+      if finished, let fresh = try? await self.client.metadata(ratingKey: ratingKey), !fresh.isWatched {
+        try? await self.client.markWatched(ratingKey: ratingKey)
+      }
+      await self.refreshPlayState(ratingKey: ratingKey)
+    }
+  }
+
+  private func refreshPlayState(for item: PlexMetadata) async {
+    await refreshPlayState(
+      ratingKey: item.ratingKey, related: [item.parentRatingKey, item.grandparentRatingKey].compactMap { $0 })
+  }
+
+  /// After a watched change or playback: clears the cached copies, reads
+  /// Continue Watching again and swaps the title's hero card (its Resume
+  /// button), then tells open Details pages to read again. A failed read
+  /// keeps what is on screen.
+  private func refreshPlayState(ratingKey: String, related: [String] = []) async {
+    // An episode's season and show change too (their rings, the next episode).
+    var keys = [ratingKey] + related
+    if let cached = detailCache[ratingKey] {
+      keys += [cached.parentRatingKey, cached.grandparentRatingKey].compactMap { $0 }
+    }
+    for key in keys { detailCache[key] = nil }
+    forgetChildren()
+    // Performance audit (2026-11-10): only Continue Watching changes, so all
+    // of Home isn't read again.
     let inHero = (hero + serviceContent.values.flatMap(\.hero)).contains { $0.ratingKey == ratingKey }
     let fresh = inHero ? Task { try? await self.details(ratingKey) } : nil
     if let loaded = try? await client.continueWatching(), !isClosed {
       var dedup = HomeDeduplicator()
       setContinueWatching(dedup.filter(filter.apply(loaded, swap: false)))
     }
+    guard !isClosed else { return }
+    playStateRevision += 1
     guard let fresh, let item = await fresh.value, !isClosed else { return }
     func swapped(_ list: [PlexMetadata]) -> [PlexMetadata] {
       list.map { $0.ratingKey == ratingKey ? item : $0 }

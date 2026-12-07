@@ -53,7 +53,7 @@ struct ArtCard: View {
           .frame(width: width, height: height)
           .clipShape(RoundedRectangle(cornerRadius: Astra.Radius.card, style: .continuous))
           .overlay(alignment: .bottomLeading) {
-            if let progress = item.progress { ProgressBar(value: progress).padding(10) }
+            if let progress = library.progress(item) { ProgressBar(value: progress).padding(10) }
           }
           .overlay(
             RoundedRectangle(cornerRadius: Astra.Radius.card, style: .continuous).stroke(Astra.Color.hairline))
@@ -108,7 +108,7 @@ struct ContinueCard: View {
           ).nilIfEmpty {
             Text(sub).astraFont(size: 13.5, weight: .medium).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
           }
-          ProgressBar(value: item.progress ?? 0)
+          ProgressBar(value: library.progress(item) ?? 0)
         }
         .padding(14)
       }

@@ -134,3 +134,22 @@ public struct AutoSkipCountdown: Sendable, Equatable {
     }
   }
 }
+
+/// Whether a title closed at `position` counts as watched to the end, so it is
+/// marked watched and leaves Continue Watching (KP, 2026-12-07: finishing a
+/// movie didn't do either). Past 90% (Plex's own default), or anywhere in
+/// credits that run to the end of the file, or the last frame.
+public enum PlaybackCompletion {
+  public static let watchedFraction = 0.9
+
+  public static func isFinished(
+    position: Double, duration: Double, markers: [SkipMarker], reachedEnd: Bool = false
+  ) -> Bool {
+    guard duration > 0, position > 0 else { return reachedEnd }
+    if reachedEnd || position >= duration * watchedFraction { return true }
+    let finalCredits = markers.filter { $0.kind == .credits && ($0.isFinal || $0.end >= duration - 2) }
+    // Final credits in the first half are a bad timing, not the end.
+    guard let start = finalCredits.map(\.start).min(), start >= duration * 0.5 else { return false }
+    return position >= start
+  }
+}

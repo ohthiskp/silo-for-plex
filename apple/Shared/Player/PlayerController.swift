@@ -98,6 +98,8 @@ final class PlayerController {
   private(set) var autoSkipProgress: Double?
   @ObservationIgnored private var autoSkip = AutoSkipCountdown()
   @ObservationIgnored private var reporter: Task<Void, Never>?
+  /// mpv reached the last frame (the close that follows counts as finished).
+  @ObservationIgnored private var reachedEnd = false
   /// Lock screen, Control Center, headphones and media keys.
   @ObservationIgnored private let nowPlaying = NowPlaying()
   @ObservationIgnored private lazy var bridge = MpvDelegateBridge(owner: self)
@@ -494,7 +496,13 @@ final class PlayerController {
     reopening = false
     reporter?.cancel()
     reporter = nil
-    report(.stopped)
+    // KP (2026-12-07): watched to the end marks it watched and takes it off
+    // Continue Watching at once; Plex is read again after this last report lands.
+    let finished = PlaybackCompletion.isFinished(
+      position: position, duration: duration, markers: skipMarkers, reachedEnd: reachedEnd)
+    let fraction = duration > 0 ? position / duration : nil
+    let reported = report(.stopped)
+    reachedEnd = false
     nowPlaying.end()
     #if os(iOS) || os(tvOS)
       pip?.teardown()
@@ -511,7 +519,9 @@ final class PlayerController {
     previewCache = [:]
     lastPreview = nil
     requestedSlot = nil
-    if let key = source?.ratingKey { library?.playbackEnded(ratingKey: key) }
+    if let key = source?.ratingKey {
+      library?.playbackEnded(ratingKey: key, fraction: fraction, finished: finished, reported: reported)
+    }
     source = nil
     #if os(macOS)
       host?.dismiss()
@@ -908,7 +918,10 @@ final class PlayerController {
       fitWindowToVideo()
     case "eof-reached":
       // No autoplay (KP, Astra 4.0): the episode ends and the player closes.
-      if (value as? Bool) == true { close() }
+      if (value as? Bool) == true {
+        reachedEnd = true
+        close()
+      }
     case "aid": audioId = (value as? String).flatMap { Int($0) }
     case "sid": subtitleId = (value as? String).flatMap { Int($0) }
     case "track-list": updateTracks(value as? [Any] ?? [])
@@ -1129,7 +1142,7 @@ final class PlayerController {
     let report = TimelineReport(
       ratingKey: source.ratingKey, key: source.metadataKey, state: .stopped, timeMs: Int(position * 1000),
       durationMs: duration > 0 ? Int(duration * 1000) : source.durationMs)
-    pendingTimelines.record(report, server: server.serverName)
+    pendingTimelines.record(report, server: pendingTimelineKey(server))
     pendingTimelines.save()
     // Up to a second for the request; whatever doesn't make it goes next launch.
     let done = DispatchSemaphore(value: 0)
@@ -1138,7 +1151,7 @@ final class PlayerController {
       done.signal()
     }
     if done.wait(timeout: .now() + 1) == .success {
-      pendingTimelines.superseded(ratingKey: report.ratingKey, server: server.serverName)
+      pendingTimelines.superseded(ratingKey: report.ratingKey, server: pendingTimelineKey(server))
       pendingTimelines.save()
     }
   }
@@ -1155,16 +1168,20 @@ final class PlayerController {
     }
   }
 
-  private func report(_ state: TimelineReport.State, completion: (@MainActor () -> Void)? = nil) {
+  /// The request runs in the returned task (nil when there is nothing to report).
+  @discardableResult
+  private func report(_ state: TimelineReport.State, completion: (@MainActor () -> Void)? = nil) -> Task<Void, Never>? {
     guard let server = playbackServer, let source else {
       completion?()
-      return
+      return nil
     }
+    // Kept under the profile playing it, even if the profile changes before it's sent.
+    let pendingKey = pendingTimelineKey(server)
     lastReportAt = Date()
     let report = TimelineReport(
       ratingKey: source.ratingKey, key: source.metadataKey, state: state, timeMs: Int(position * 1000),
       durationMs: duration > 0 ? Int(duration * 1000) : source.durationMs)
-    Task { [weak self] in
+    return Task { [weak self] in
       do {
         try await server.reportTimeline(report)
         self?.timelineReached(report, server: server)
@@ -1172,10 +1189,16 @@ final class PlayerController {
         // QA P2-6: the final position of a title watched while the server
         // couldn't be reached (offline, a download on a plane) is kept and
         // sent once it answers, instead of being lost.
-        if state == .stopped { self?.keepForLater(report, server: server) }
+        if state == .stopped { self?.keepForLater(report, key: pendingKey) }
       }
       completion?()
     }
+  }
+
+  /// Kept progress belongs to the server and the profile (each Plex Home
+  /// profile has its own watched state), so it is never sent as someone else.
+  private func pendingTimelineKey(_ server: PlexServerClient) -> String {
+    server.serverName + LibraryStore.profileTag
   }
 
   // MARK: - Progress watched offline (QA P2-6)
@@ -1184,8 +1207,8 @@ final class PlayerController {
   @ObservationIgnored private var flushing = false
   @ObservationIgnored private var retryTask: Task<Void, Never>?
 
-  private func keepForLater(_ report: TimelineReport, server: PlexServerClient) {
-    pendingTimelines.record(report, server: server.serverName)
+  private func keepForLater(_ report: TimelineReport, key: String) {
+    pendingTimelines.record(report, server: key)
     pendingTimelines.save()
     scheduleRetry()
   }
@@ -1193,8 +1216,8 @@ final class PlayerController {
   /// A report got through: an older kept one for that title is out of date,
   /// and the server is answering, so send what is still kept.
   private func timelineReached(_ report: TimelineReport, server: PlexServerClient) {
-    if !pendingTimelines.reports(for: server.serverName).isEmpty {
-      pendingTimelines.superseded(ratingKey: report.ratingKey, server: server.serverName)
+    if !pendingTimelines.reports(for: pendingTimelineKey(server)).isEmpty {
+      pendingTimelines.superseded(ratingKey: report.ratingKey, server: pendingTimelineKey(server))
       pendingTimelines.save()
       flushPendingTimelines()
     }
@@ -1203,7 +1226,7 @@ final class PlayerController {
   /// Sends the kept reports to the connected server, oldest first. The app
   /// may call it when the server is back online too; it is cheap when nothing is kept.
   func flushPendingTimelines() {
-    guard !flushing, let server, !pendingTimelines.reports(for: server.serverName).isEmpty else { return }
+    guard !flushing, let server, !pendingTimelines.reports(for: pendingTimelineKey(server)).isEmpty else { return }
     flushing = true
     Task { [weak self] in
       guard let self else { return }
@@ -1211,7 +1234,7 @@ final class PlayerController {
       var sent: [String] = []
       // Continue Watching and Details show the progress that just arrived.
       defer { for key in sent { self.library?.playbackEnded(ratingKey: key) } }
-      for report in self.pendingTimelines.reports(for: server.serverName) {
+      for report in self.pendingTimelines.reports(for: self.pendingTimelineKey(server)) {
         do {
           try await server.reportTimeline(report)
           sent.append(report.ratingKey)
@@ -1220,8 +1243,8 @@ final class PlayerController {
           return
         }
         // Only if a newer one for the title wasn't kept meanwhile.
-        if self.pendingTimelines.reports(for: server.serverName).contains(report) {
-          self.pendingTimelines.superseded(ratingKey: report.ratingKey, server: server.serverName)
+        if self.pendingTimelines.reports(for: self.pendingTimelineKey(server)).contains(report) {
+          self.pendingTimelines.superseded(ratingKey: report.ratingKey, server: self.pendingTimelineKey(server))
           self.pendingTimelines.save()
         }
       }
@@ -1236,7 +1259,7 @@ final class PlayerController {
       while !Task.isCancelled {
         try? await Task.pause(wait)
         guard let self, !Task.isCancelled else { return }
-        guard let server = self.server, !self.pendingTimelines.reports(for: server.serverName).isEmpty else {
+        guard let server = self.server, !self.pendingTimelines.reports(for: self.pendingTimelineKey(server)).isEmpty else {
           self.retryTask = nil
           return
         }

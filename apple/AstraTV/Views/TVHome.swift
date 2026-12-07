@@ -651,7 +651,7 @@ private struct TVContinueLabel: View {
         {
           Text(sub).font(.system(size: 21, weight: .medium)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
         }
-        TVProgressLine(value: item.progress ?? 0)
+        TVProgressLine(value: library.progress(item) ?? 0)
           .padding(.top, 4)
       }
       .padding(22)

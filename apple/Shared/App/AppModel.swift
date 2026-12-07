@@ -484,9 +484,10 @@ final class AppModel {
         accountToken = userToken
         profileTokens.save(userToken)
       }
+      // The player's last progress goes in as the profile that was watching.
+      player.close()
       LibraryStore.profileTag = ProfilesModel.storageTag(for: user)
       resetWatchlist()
-      player.close()
       closeProfileScreens()
       commit(session)
       return true
