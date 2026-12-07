@@ -6,12 +6,12 @@ import Foundation
 import SwiftUI
 import Observation
 
-/// Drives the shared mpv core (`MpvPlayerCore`, unchanged from the Flutter app)
-/// and reports progress to Plex.
+/// Drives Astra's mpv core (`MpvPlayerCore`, in Player/Mpv/) and reports
+/// progress to Plex.
 ///
 /// The core draws video into a layer at the bottom of the window's content
-/// view, under the SwiftUI layers, exactly as it does under Flutter; the
-/// player overlay is ordinary SwiftUI on top with a clear background.
+/// view, under the SwiftUI layers; the player overlay is ordinary SwiftUI on
+/// top with a clear background.
 @MainActor
 @Observable
 final class PlayerController {
@@ -936,8 +936,7 @@ final class PlayerController {
         if awaitingDisplayMode, let core {
           awaitingDisplayMode = false
           // The mpv core already handed the film's criteria to AVDisplayManager;
-          // play once the TV's mode switch (if any) has finished, as the
-          // Flutter Apple TV app does.
+          // play once the TV's mode switch (if any) has finished.
           let started = source?.url
           core.awaitDisplayModeSwitch(extraDelayMs: 0) { [weak self] in
             MainActor.assumeIsolated {

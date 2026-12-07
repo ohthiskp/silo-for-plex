@@ -2,10 +2,9 @@
   import AVKit
   import UIKit
 
-  /// iPhone Picture in Picture for the mpv player, using the Flutter app's
-  /// `MpvPipController` unchanged. The same steps as its `MpvPlayerPlugin`:
-  /// prepare the shared sample-buffer layer, start PiP, and restore the
-  /// inline video when PiP ends.
+  /// iPhone Picture in Picture for the mpv player, through Astra's
+  /// `MpvPipController`: prepare the shared sample-buffer layer, start PiP,
+  /// and restore the inline video when PiP ends.
   @MainActor
   final class PipCoordinator: NSObject, MpvPipDelegate {
     private weak var core: MpvPlayerCore?
