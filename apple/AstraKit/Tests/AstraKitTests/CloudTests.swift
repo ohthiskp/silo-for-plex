@@ -184,7 +184,10 @@ final class OAuthTests: XCTestCase {
   func testCloudAppsComeFromInfoPlistOnlyWhenFilledIn() {
     XCTAssertNil(CloudApps.app(.dropbox, info: [:]))
     XCTAssertNil(CloudApps.app(.dropbox, info: ["AstraDropboxAppKey": "$(ASTRA_DROPBOX_APP_KEY)"]))
-    XCTAssertEqual(CloudApps.app(.dropbox, info: ["AstraDropboxAppKey": "key"])?.redirectURI, "astra://oauth/dropbox")
+    let dropbox = CloudApps.app(.dropbox, info: ["AstraDropboxAppKey": "key"])
+    XCTAssertEqual(dropbox?.redirectURI, "https://ohthiskp.github.io/silo-for-plex/oauth/dropbox/")
+    // The web page forwards to astra://, so the sign-in waits for that scheme.
+    XCTAssertEqual(dropbox?.callbackScheme, "astra")
     // Box needs its secret too.
     XCTAssertNil(CloudApps.app(.box, info: ["AstraBoxClientID": "id"]))
     XCTAssertEqual(CloudApps.app(.box, info: ["AstraBoxClientID": "id", "AstraBoxClientSecret": "s"])?.clientSecret, "s")

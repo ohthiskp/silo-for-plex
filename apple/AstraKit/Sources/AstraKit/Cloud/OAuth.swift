@@ -41,7 +41,8 @@ public struct OAuthApp: Sendable, Hashable {
   public var clientID: String
   /// Only the services that insist on one (Box, pCloud).
   public var clientSecret: String?
-  /// Where the service sends the browser back: "astra://oauth/dropbox", or
+  /// Where the service sends the browser back: Astra's web page
+  /// "https://…/oauth/box/" (which forwards to "astra://oauth/box"), or
   /// Google's "com.googleusercontent.apps.<id>:/oauth2redirect".
   public var redirectURI: String
 
@@ -51,8 +52,12 @@ public struct OAuthApp: Sendable, Hashable {
     self.redirectURI = redirectURI
   }
 
-  /// The scheme `ASWebAuthenticationSession` waits for.
-  public var callbackScheme: String? { URL(string: redirectURI)?.scheme }
+  /// The scheme `ASWebAuthenticationSession` waits for. A web redirect page
+  /// forwards to "astra://", so an https redirect waits for "astra".
+  public var callbackScheme: String? {
+    guard let scheme = URL(string: redirectURI)?.scheme else { return nil }
+    return scheme == "https" ? "astra" : scheme
+  }
 }
 
 /// How one cloud service signs in.

@@ -28,14 +28,19 @@ public enum CloudApps {
     return OAuthApp(clientID: id, clientSecret: secret, redirectURI: redirectURI(kind, clientID: id))
   }
 
-  /// Google's iOS clients only take their own reversed-id scheme; the others
-  /// come back to "astra://oauth/<service>" (registered in each console).
+  /// Astra's website, where a small page per service forwards the sign-in
+  /// back into the app as "astra://oauth/<service>" (website/oauth/).
+  public static let redirectBase = "https://ohthiskp.github.io/silo-for-plex/oauth/"
+
+  /// Google's iOS clients only take their own reversed-id scheme. Box (and
+  /// others) only accept https redirects, so the rest come back through
+  /// Astra's web page "…/oauth/<service>/" (registered in each console).
   public static func redirectURI(_ kind: SourceKind, clientID: String) -> String {
     if kind == .googleDrive {
       let prefix = clientID.replacingOccurrences(of: ".apps.googleusercontent.com", with: "")
       return "com.googleusercontent.apps.\(prefix):/oauth2redirect"
     }
-    return "astra://oauth/\(kind.rawValue)"
+    return redirectBase + kind.rawValue + "/"
   }
 
   /// The URL schemes the app must list in CFBundleURLTypes.
