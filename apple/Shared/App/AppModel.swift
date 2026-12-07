@@ -453,13 +453,24 @@ final class AppModel {
         closeProfileScreens()
         return true
       }
-      // Their own token for the server, from the server list as them.
-      let servers = try await account.servers(token: userToken)
-      guard let match = servers.first(where: { $0.clientIdentifier == serverID }) ?? servers.first else {
-        throw PlexError.noReachableConnection(server?.serverName ?? "your server")
+      // Their own token for the same server, from the server list as them.
+      // KP (2026-12-07): a new profile couldn't see Omega because its
+      // libraries were never shared, so share them (as the owner) and look again.
+      var match = try await account.servers(token: userToken).first { $0.clientIdentifier == serverID }
+      if match == nil, !user.admin, let serverID {
+        try await home.shareServer(serverID: serverID, userID: user.id, ownerToken: owner)
+        for _ in 0..<4 where match == nil {
+          try? await Task.pause(1.5)
+          match = try await account.servers(token: userToken).first { $0.clientIdentifier == serverID }
+        }
+      }
+      guard let match else {
+        throw ProfileSwitchError.noAccess(server?.serverName ?? "your server")
       }
       let attempt = connectGeneration.next()
-      let session = try await connector.connect(to: match, accountToken: userToken, generation: attempt)
+      // Same server: the address that already works is tried first.
+      let session = try await connector.connect(
+        to: match, accountToken: userToken, generation: attempt, preferredURL: server?.baseURL)
       guard connectGeneration.isCurrent(attempt) else { return false }
       // Each profile keeps its own theme, subtitle look and languages.
       ProfileSettings.swap(from: current?.key, to: user.key)
@@ -504,6 +515,11 @@ final class AppModel {
       return true
     }
     guard let owner = ownerToken, let serverID else { return false }
+    // Adding twice made two profiles with the same name (KP, 2026-12-07).
+    if profiles.users.contains(where: { profiles.name($0).caseInsensitiveCompare(trimmed) == .orderedSame }) {
+      profiles.error = "There's already a profile called \(trimmed)."
+      return false
+    }
     do {
       let id = try await home.addProfile(name: trimmed, serverID: serverID, ownerToken: owner)
       await profiles.refresh(using: home, token: owner)
@@ -724,6 +740,18 @@ final class AppModel {
       await loadServers(token: accountToken, autoSelect: true)
     } else {
       phase = .signedOut
+    }
+  }
+}
+
+/// Why a profile switch stopped before reaching the server.
+enum ProfileSwitchError: LocalizedError {
+  case noAccess(String)
+
+  var errorDescription: String? {
+    switch self {
+    case .noAccess(let server):
+      "This profile can't see \(server) yet. In Plex, open Settings, then Manage Library Access, and share \(server)'s libraries with it."
     }
   }
 }

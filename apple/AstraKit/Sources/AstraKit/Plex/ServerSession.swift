@@ -46,8 +46,20 @@ public struct ServerConnector: Sendable {
   }
 
   public func connect(
-    to resource: PlexServerResource, accountToken: String, generation: Int
+    to resource: PlexServerResource, accountToken: String, generation: Int, preferredURL: URL? = nil
   ) async throws -> ServerSession {
+    // Switching profiles on the same server: the address already in use is
+    // tried first (KP, 2026-12-07: "it uses same server right").
+    if let preferredURL {
+      let client = PlexServerClient(
+        baseURL: preferredURL, token: resource.accessToken ?? accountToken, serverName: resource.name, info: info,
+        transport: transport)
+      if let sections = try? await client.librarySections() {
+        try Task.checkCancellation()
+        return ServerSession(
+          generation: generation, serverID: resource.clientIdentifier, client: client, sections: sections)
+      }
+    }
     let picker = ConnectionPicker(info: info, transport: transport, probeTimeout: probeTimeout)
     let url = try await picker.pick(for: resource, accountToken: accountToken)
     try Task.checkCancellation()

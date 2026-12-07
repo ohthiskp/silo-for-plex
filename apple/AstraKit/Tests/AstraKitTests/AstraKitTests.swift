@@ -935,6 +935,20 @@ final class ServerSessionTests: XCTestCase {
     XCTAssertEqual(session.sections.map(\.title), ["Movies", "TV Shows"])
   }
 
+  func testProfileSwitchReusesTheAddressAlreadyInUse() async throws {
+    let transport = FakeTransport { [sectionsJSON] request in
+      XCTAssertEqual(request.url!.host, "192.168.1.5")
+      return request.url!.path == "/library/sections" ? (200, Data(sectionsJSON.utf8)) : (404, Data())
+    }
+    let session = try await ServerConnector(info: testInfo, transport: transport)
+      .connect(
+        to: resource(token: "her-token"), accountToken: "her-account", generation: 3,
+        preferredURL: URL(string: "http://192.168.1.5:32400")!)
+    XCTAssertEqual(session.client.baseURL.host, "192.168.1.5")
+    XCTAssertEqual(session.client.token, "her-token")
+    XCTAssertEqual(transport.requests.count, 1)
+  }
+
   func testSavedConnectionOpensWithoutNetworkAndIsCheckedAfter() async throws {
     let transport = FakeTransport { [sectionsJSON] request in
       request.url!.path == "/library/sections" ? (200, Data(sectionsJSON.utf8)) : (200, Data())

@@ -93,6 +93,21 @@ final class PlexHomeTests: XCTestCase {
     XCTAssertEqual(transport.requests.count, 3)
   }
 
+  func testShareWithNoLibrariesSharesNothing() async {
+    let transport = FakeTransport { request in
+      XCTAssertEqual(request.url?.path, "/api/servers/srv")
+      return (200, Data("<MediaContainer><Server name=\"Omega\"/></MediaContainer>".utf8))
+    }
+    do {
+      try await PlexHomeClient(info: testInfo, transport: transport)
+        .shareServer(serverID: "srv", userID: 77, ownerToken: "owner")
+      XCTFail("expected noLibraries")
+    } catch {
+      XCTAssertEqual(error as? PlexHomeError, .noLibraries)
+    }
+    XCTAssertEqual(transport.requests.count, 1)
+  }
+
   func testAttributeMatchesWholeNamesOnly() {
     let tag = #"<User uuid="u-1" id="5" authToken="t"/>"#
     XCTAssertEqual(PlexHomeClient.attribute("id", in: tag), "5")
