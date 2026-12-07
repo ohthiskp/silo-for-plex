@@ -444,6 +444,8 @@ final class AppModel {
     guard let owner = ownerToken ?? accountToken else { return false }
     profiles.setSwitching(user.id)
     defer { profiles.setSwitching(nil) }
+    // Which step failed goes in the message, so a screenshot says where to look.
+    var step = "Plex Home switch"
     do {
       let userToken = try await home.switchTo(user, pin: pin, token: owner)
       if user.id == current?.id {
@@ -456,8 +458,10 @@ final class AppModel {
       // Their own token for the same server, from the server list as them.
       // KP (2026-12-07): a new profile couldn't see Omega because its
       // libraries were never shared, so share them (as the owner) and look again.
+      step = "server list"
       var match = try await account.servers(token: userToken).first { $0.clientIdentifier == serverID }
       if match == nil, !user.admin, let serverID {
+        step = "sharing libraries"
         try await home.shareServer(serverID: serverID, userID: user.id, ownerToken: owner)
         for _ in 0..<4 where match == nil {
           try? await Task.pause(1.5)
@@ -467,6 +471,7 @@ final class AppModel {
       guard let match else {
         throw ProfileSwitchError.noAccess(server?.serverName ?? "your server")
       }
+      step = "connecting"
       let attempt = connectGeneration.next()
       // Same server: the address that already works is tried first.
       let session = try await connector.connect(
@@ -495,7 +500,7 @@ final class AppModel {
       profiles.error = PlexHomeError.wrongPIN.localizedDescription
       return false
     } catch {
-      profiles.error = "Couldn't switch to \(profiles.name(user)). \(PlexError.describe(error))"
+      profiles.error = "Couldn't switch to \(profiles.name(user)) (\(step)). \(PlexError.describe(error))"
       return false
     }
   }
