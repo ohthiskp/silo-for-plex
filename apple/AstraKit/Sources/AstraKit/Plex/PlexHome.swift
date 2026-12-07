@@ -70,11 +70,14 @@ public struct PlexHomeUser: Decodable, Sendable, Hashable, Identifiable {
 public enum PlexHomeError: LocalizedError, Equatable, Sendable {
   case wrongPIN
   case notAllowed
+  /// plex.tv found none of the server's libraries to share.
+  case noLibraries
 
   public var errorDescription: String? {
     switch self {
     case .wrongPIN: "That PIN isn't right."
     case .notAllowed: "Plex didn't allow this. Only the Plex Home's owner can add profiles."
+    case .noLibraries: "Plex didn't list any libraries on this server to share."
     }
   }
 }
@@ -165,20 +168,31 @@ public struct PlexHomeClient: Sendable {
     }
     guard let id = Self.createdUserID(in: created) else { throw PlexError.invalidResponse }
 
-    // The server's library ids on plex.tv, then share them all with the new profile.
+    // A profile made here can see the server: every library is shared with it.
+    // Creating it already worked, so a failed share doesn't undo that
+    // (switching to it shares again).
+    try? await shareServer(serverID: serverID, userID: id, ownerToken: ownerToken)
+    return id
+  }
+
+  /// Shares every library on `serverID` with a Plex Home member, so the
+  /// server shows up in their resources. Used when a profile is added and
+  /// when switching to one that can't see the server yet.
+  public func shareServer(serverID: String, userID: Int, ownerToken: String) async throws {
+    // The server's library ids on plex.tv (not the server's own keys).
     var sections = URLRequest(url: Self.v1Base.appending(plexPath: "/servers/\(serverID)"))
     sections.apply(headers: info.headers(token: ownerToken))
     sections.setValue("application/xml", forHTTPHeaderField: "Accept")
     let sectionIDs = Self.sectionIDs(in: try await send(sections))
+    guard !sectionIDs.isEmpty else { throw PlexHomeError.noLibraries }
 
     var share = URLRequest(url: Self.v1Base.appending(plexPath: "/servers/\(serverID)/shared_servers"))
     share.httpMethod = "POST"
     share.apply(headers: info.headers(token: ownerToken))
     share.setValue("application/json", forHTTPHeaderField: "Content-Type")
     share.httpBody = try JSONSerialization.data(withJSONObject: Self.shareBody(
-      serverID: serverID, sectionIDs: sectionIDs, userID: id))
+      serverID: serverID, sectionIDs: sectionIDs, userID: userID))
     _ = try await send(share)
-    return id
   }
 
   static func shareBody(serverID: String, sectionIDs: [Int], userID: Int) -> [String: Any] {

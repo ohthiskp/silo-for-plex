@@ -343,6 +343,10 @@ struct WhoIsWatchingView: View {
           .font(.system(size: ProfileMetrics.nameSize * 0.85))
           .foregroundStyle(.white.opacity(0.7))
           .multilineTextAlignment(.center)
+          // KP (2026-12-07): it ran off both sides of the screen on one line.
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: ProfileMetrics.pickerFace * 4)
+          .padding(.horizontal, 32)
           .padding(.top, 24)
       }
       #if os(iOS)
