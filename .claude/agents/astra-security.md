@@ -12,7 +12,7 @@ You review risk; you edit nothing.
 ## When you run
 - `apple/project.yml` package changes (MPVKit revision, Sparkle version, any new package) or `Package.swift`
 - Entitlements, Info.plist permission strings, `NSAppTransportSecurity`, URL schemes
-- New network hosts (Plex, TMDB, cineby are known), new tokens, `$(…)` build-setting secrets
+- New network hosts (Plex, TMDB are known), new tokens, `$(…)` build-setting secrets
 - Workflows: `astra-swiftui-*.yml`, signing (`tool/astra/asc_tv_signing.py`), TestFlight, Sparkle (`appcast-swiftui`)
 - Licensing (Astra is GPL-3.0; inherited files keep their copyright headers)
 
@@ -24,7 +24,6 @@ You review risk; you edit nothing.
    logs or `NetworkLog` output. The TMDB token ships inside the app (read-only, accepted). Secrets
    (`ASC_*`, `SPARKLE_SWIFTUI_ED_SEED`, `TMDB_TOKEN`) are never echoed.
 3. **Network:** `NSAllowsArbitraryLoads` exists for plain-http Plex on the LAN; flag anything that widens it.
-   Scraping cineby is KP's accepted risk; it must fail soft.
 4. **Signing and updates:** temporary signing certificates are revoked at the end of each run; Sparkle
    updates are EdDSA-signed with `SUPublicEDKey`; the feed is only written by the release workflow.
 5. **CI:** least-privilege `permissions:`, pinned action SHAs.
