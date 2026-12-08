@@ -116,6 +116,7 @@ struct ProfileFaceButton: View {
   var nameSize: CGFloat
   var ringsCurrent = false
   var action: () -> Void
+  @State private var confirmDelete = false
 
   var body: some View {
     let profiles = app.profiles
@@ -140,6 +141,20 @@ struct ProfileFaceButton: View {
     }
     .buttonStyle(ProfileFaceButtonStyle())
     .disabled(profiles.switching != nil)
+    .contextMenu {
+      if let user, ProfilesModel.isLocal(user) {
+        Button("Delete Profile", systemImage: "trash", role: .destructive) { confirmDelete = true }
+      }
+    }
+    .confirmationDialog(
+      "Delete \(name)?", isPresented: $confirmDelete, titleVisibility: .visible
+    ) {
+      Button("Delete Profile", role: .destructive) {
+        if let user { Task { await app.deleteProfile(user) } }
+      }
+    } message: {
+      Text("Their Continue Watching and watched marks on this device go too.")
+    }
     .accessibilityLabel(user == nil ? "Add Profile" : "\(name)\(user?.protected == true ? ", PIN" : "")")
   }
 }
@@ -712,6 +727,7 @@ struct AddProfileView: View {
   struct EditProfilesView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @State private var deleting: PlexHomeUser?
 
     var body: some View {
       @Bindable var profiles = app.profiles
@@ -733,6 +749,18 @@ struct AddProfileView: View {
                 }
                 .padding(.vertical, 4)
               }
+              .contextMenu {
+                if ProfilesModel.isLocal(user) {
+                  Button("Delete Profile", systemImage: "trash", role: .destructive) { deleting = user }
+                }
+              }
+              #if os(iOS)
+                .swipeActions {
+                  if ProfilesModel.isLocal(user) {
+                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = user }
+                  }
+                }
+              #endif
             }
             Button {
               dismiss()
@@ -748,6 +776,15 @@ struct AddProfileView: View {
           }
         }
         .tint(Astra.Color.switchOn)
+        .confirmationDialog(
+          "Delete \(deleting.map(profiles.name) ?? "")?",
+          isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+          titleVisibility: .visible, presenting: deleting
+        ) { user in
+          Button("Delete Profile", role: .destructive) { Task { await app.deleteProfile(user) } }
+        } message: { _ in
+          Text("Their Continue Watching and watched marks on this device go too.")
+        }
         .navigationTitle("Edit Profiles")
         .toolbar {
           ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -864,9 +901,11 @@ struct AddProfileView: View {
           }
         }
 
-        if ProfilesModel.isLocal(user), !isCurrent {
+        if ProfilesModel.isLocal(user) {
           Section {
             Button("Delete Profile", role: .destructive) { confirmDelete = true }
+          } footer: {
+            if let error = profiles.error { Text(error) }
           }
         }
 
@@ -886,8 +925,7 @@ struct AddProfileView: View {
         "Delete \(profiles.name(user))?", isPresented: $confirmDelete, titleVisibility: .visible
       ) {
         Button("Delete Profile", role: .destructive) {
-          profiles.removeLocal(user)
-          dismiss()
+          Task { if await app.deleteProfile(user) { dismiss() } }
         }
       } message: {
         Text("Their Continue Watching and watched marks on this device go too.")
