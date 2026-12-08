@@ -464,6 +464,24 @@ final class AppModel {
     return true
   }
 
+  /// Delete a profile made in Astra. Deleting the one watching now moves back
+  /// to the Plex account first (unless that account has a PIN: then pick first).
+  @discardableResult
+  func deleteProfile(_ user: PlexHomeUser) async -> Bool {
+    guard ProfilesModel.isLocal(user) else { return false }
+    profiles.error = nil
+    if user.id == profiles.currentID {
+      guard let account = profiles.users.first(where: { !ProfilesModel.isLocal($0) }) else { return false }
+      if account.protected {
+        profiles.error = "Switch to another profile first, then delete \(profiles.name(user))."
+        return false
+      }
+      guard await chooseProfile(account) else { return false }
+    }
+    profiles.removeLocal(user)
+    return true
+  }
+
   private func closeProfileScreens() {
     profiles.pinFor = nil
     profiles.showPicker = false
