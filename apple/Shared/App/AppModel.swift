@@ -383,7 +383,7 @@ final class AppModel {
     commit(session)
   }
 
-  private func commit(_ plexSession: ServerSession) {
+  private func commit(_ plexSession: ServerSession, keepingPage: Bool = false) {
     // Every source's libraries, search and Continue Watching join Plex's;
     // a profile kept inside Astra reads and saves its own watch state.
     let session = plexSession.with(sources: sources.currentRouter)
@@ -391,6 +391,7 @@ final class AppModel {
     self.session = session
     let old = library
     let store = LibraryStore(session: session)
+    if keepingPage, let old { store.carryOver(from: old) }
     UserDefaults.standard.set(session.serverID, forKey: Self.serverKey)
     if !Demo.isOn {
       SavedConnection(session).save()
@@ -460,7 +461,7 @@ final class AppModel {
     profiles.didSwitch(to: user)
     LibraryStore.profileTag = ProfilesModel.storageTag(for: user)
     closeProfileScreens()
-    if let session { commit(session) }
+    if let session { commit(session, keepingPage: true) }
     return true
   }
 

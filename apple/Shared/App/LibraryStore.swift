@@ -138,6 +138,30 @@ final class LibraryStore {
     MemoryClues.storeFreed()
   }
 
+  /// Profiles (KP, 2026-12-08: switching "glitches"): a store made for another
+  /// profile on the same server starts with what the page already shows (hero,
+  /// TMDB rows, streaming pages, artwork), so Home swaps rows in place instead of
+  /// blanking and loading again. Continue Watching and watched marks are the new
+  /// profile's: its saved Continue Watching shows at once, then Plex's answer.
+  func carryOver(from old: LibraryStore) {
+    guard old.serverID == serverID else { return }
+    hero = old.hero
+    topTen = old.topTen
+    topTenAll = old.topTenAll
+    forYouRecent = old.forYouRecent
+    forYouGreats = old.forYouGreats
+    hubs = old.hubs
+    if allSections.isEmpty { allSections = old.allSections }
+    serviceContent = old.serviceContent
+    serviceLists = old.serviceLists
+    forYouRows = old.forYouRows
+    artwork = old.artwork
+    lightLogos = old.lightLogos
+    officialLogos = old.officialLogos
+    seasonStills = old.seasonStills
+    selectedService = old.selectedService
+  }
+
   func close() {
     isClosed = true
     serviceTask?.cancel()
