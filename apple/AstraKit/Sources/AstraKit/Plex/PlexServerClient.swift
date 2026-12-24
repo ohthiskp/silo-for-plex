@@ -119,7 +119,8 @@ public struct PlexServerClient: Sendable {
           guard item.type == .episode, let show = item.grandparentRatingKey, !SourceKey.isSource(item.ratingKey)
           else { return (i, item) }
           guard let body: MetadataBody = try? await self.get("/library/metadata/\(show)/allLeaves") else {
-            return (i, item)
+            // The show's episodes didn't load: keep it only if there is something to continue.
+            return (i, dropFinished && (item.viewOffset ?? 0) <= 0 ? nil : item)
           }
           let next = NextUp.pick(self.overlay(body.Metadata ?? []))
           return (i, next ?? (dropFinished ? nil : item))
