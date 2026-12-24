@@ -22,7 +22,7 @@ AstraKit (Swift package, no UI, tested with `swift test`)
   Plex/        PlexAccount (PIN sign-in, servers) · ConnectionPicker · ServerSession · PlexServerClient
                (hubs, metadata, search, progress) · ForYou · LibraryQuality · Playback (version choice,
                direct-play URL) · PlayerGeometry · SeekThumbnails (BIF)
-  TMDB/        TMDBClient (trending, provider lists, images) · CinebyTrending (hero/Top 10 order)
+  TMDB/        TMDBClient (trending, provider lists, images) · HomeSnapshots (saved trending + For You rows)
   Models/      Plex containers and metadata, lenient decoding
   Networking/  HTTPTransport (mockable) · NetworkLog · PlexClientInfo · Task.pause
   Storage/     TokenStore (Keychain)
@@ -34,7 +34,7 @@ shared/apple/MpvPlayer/MpvPlayerCoreBase.swift + macos|ios/Runner/MpvPlayer/*  (
 ### Key flows
 - **Sign-in:** plex.tv PIN → token in Keychain → server list → `ConnectionPicker` tests connections →
   `ServerSession`. Switching servers validates the new one before dropping the old.
-- **Home:** `LibraryStore` loads Plex hubs and Continue Watching, TMDB/cineby trending for the hero and
+- **Home:** `LibraryStore` loads Plex hubs and Continue Watching, TMDB trending for the hero and
   Top 10, matches titles to the library, applies library quality, and dedupes by type + TMDB id.
 - **Playback:** Details → `Playback` picks an existing version (never a transcode) → `PlayerController`
   opens the direct file URL in mpv and reports the timeline to Plex.

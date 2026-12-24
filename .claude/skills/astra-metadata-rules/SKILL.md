@@ -1,14 +1,14 @@
 ---
 name: astra-metadata-rules
-description: Rules for Astra's data in the SwiftUI app — Plex-only sources, sign-in and connection picking, hubs and For You, library quality and deduplication, TMDB and cineby trending, streaming-service lists, downloads and on-device storage. Load before touching AstraKit Plex/TMDB/Models/Downloads or LibraryStore/DownloadStore.
+description: Rules for Astra's data in the SwiftUI app — Plex-only sources, sign-in and connection picking, hubs and For You, library quality and deduplication, TMDB trending, streaming-service lists, downloads and on-device storage. Load before touching AstraKit Plex/TMDB/Models/Downloads or LibraryStore/DownloadStore.
 ---
 # Astra metadata rules
 
 ## Sources
 - **Plex only** (plex.tv account via PIN sign-in, then a server). No Jellyfin, Emby or others.
 - Plex is the truth for ownership, versions, progress and watched state. TMDB enriches (logos, backdrops,
-  trending, streaming lists). Cineby trending (scraped `/movie|tv/<tmdb id>` links) orders the hero and
-  Top 10; it can break at any time, so fall back to TMDB trending week silently.
+  trending, streaming lists). TMDB trending week orders the hero and Top Trending; Recently Released
+  and All-Time Greats are TMDB lists. Never scrape third-party sites (App Store review, KP 2026-12-07).
 - TMDB token: Info.plist `AstraTMDBToken` = `$(TMDB_TOKEN)` from CI. The app must work with no token.
 
 ## Connections (`ConnectionPicker.swift`, `ServerSession.swift`, `AppModel.swift`)
@@ -42,4 +42,4 @@ description: Rules for Astra's data in the SwiftUI app — Plex-only sources, si
   finished items survive relaunch; offline playback uses the local file.
 
 ## Tests
-- Mock HTTP through `HTTPTransport`; never hit live Plex, TMDB or cineby in tests.
+- Mock HTTP through `HTTPTransport`; never hit live Plex or TMDB in tests.

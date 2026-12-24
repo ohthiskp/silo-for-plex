@@ -8,7 +8,7 @@ result, and reports. Ownership and the workflow are in `../CLAUDE.md`.
 | `astra-engineer` | App shells, AppModel, AstraKit networking/storage, project.yml, CI, release tooling, legacy Flutter | Yes |
 | `astra-design` | Views, Theme/Glass, motion, mockup fidelity | Yes |
 | `astra-playback` | mpv core (shared with Flutter), player, PiP, seek thumbnails, HDR | Yes |
-| `astra-media` | Plex client, TMDB/cineby, library quality, downloads, storage formats | Yes |
+| `astra-media` | Plex client, TMDB, library quality, downloads, storage formats | Yes |
 | `astra-qa` | Independent review via diff, CI runs and KP's rules | No |
 | `astra-security` | Packages, entitlements, ATS, secrets, signing, Sparkle | No |
 
