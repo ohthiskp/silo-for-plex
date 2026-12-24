@@ -43,12 +43,6 @@ targets:
     sources:
       - path: AstraMac
       - path: Shared
-      # The mpv core is shared with the Flutter app and used unchanged (read-only here):
-      # MpvPlayerCoreBase is the cross-platform core, MpvPlayerCore its macOS layer host.
-      - path: ../shared/apple/MpvPlayer/MpvPlayerCoreBase.swift
-        group: MpvShared
-      - path: ../macos/Runner/MpvPlayer/MpvPlayerCore.swift
-        group: MpvShared
       - path: ../macos/plezy.icon
         group: Resources
         buildPhase: resources
@@ -131,15 +125,6 @@ targets:
     sources:
       - path: AstraiOS
       - path: Shared
-      # The iPhone mpv core from the Flutter app, used unchanged (read-only here).
-      - path: ../shared/apple/MpvPlayer/MpvPlayerCoreBase.swift
-        group: MpvShared
-      - path: ../ios/Runner/MpvPlayer/MpvPlayerCore.swift
-        group: MpvShared
-      - path: ../ios/Runner/MpvPlayer/ExternalDisplayManager.swift
-        group: MpvShared
-      - path: ../ios/Runner/MpvPlayer/MpvPipController.swift
-        group: MpvShared
       - path: ../ios/plezy.icon
         group: Resources
         buildPhase: resources
@@ -221,14 +206,6 @@ targets:
     sources:
       - path: AstraTV
       - path: Shared
-      # The Flutter Apple TV app's mpv core, used unchanged (read-only here): the
-      # iOS layer host compiles for tvOS too, as tvos/scripts/wire_mpv.rb wires it.
-      - path: ../shared/apple/MpvPlayer/MpvPlayerCoreBase.swift
-        group: MpvShared
-      - path: ../ios/Runner/MpvPlayer/MpvPlayerCore.swift
-        group: MpvShared
-      - path: ../ios/Runner/MpvPlayer/MpvPipController.swift
-        group: MpvShared
       # The Apple TV icon (layered brand assets) and launch image from the Flutter TV app.
       - path: ../tvos/Runner/Assets.xcassets
         group: Resources

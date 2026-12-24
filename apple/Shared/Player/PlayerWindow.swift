@@ -7,13 +7,13 @@
   /// happens inside the app (KP, 2026-11-25: "dont make mac player another
   /// external box just leave it in the app if u exit it just goes back").
   ///
-  /// The shared mpv core puts its video layer at the bottom of the window's
-  /// content view layer. Under Flutter that view is a plain NSView. A SwiftUI
+  /// The mpv core puts its video layer at the bottom of the window's
+  /// content view layer, which must be a plain NSView. A SwiftUI
   /// window's content view is an NSHostingView, which owns its sublayers and
   /// drops a foreign layer when it redraws, so video never showed. This
   /// window's content view is a plain layer-backed NSView: the video layer
   /// sits at the bottom and the SwiftUI controls are a transparent hosting
-  /// view on top of it, the same layering the Flutter app uses.
+  /// view on top of it.
   ///
   /// It is a child of the app's window: it moves, resizes and goes full
   /// screen with it, has the same rounded corners, and closing the player

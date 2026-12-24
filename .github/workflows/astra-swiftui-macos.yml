@@ -2,16 +2,11 @@ name: Astra SwiftUI
 run-name: SwiftUI Mac + iPhone + Apple TV build ${{ github.sha }}
 
 # Builds and tests the native SwiftUI app in apple/. Runs only when apple/ (or
-# the shared mpv core it compiles) changes, so the Flutter app's builds are unaffected.
+# its build inputs) changes, so the Flutter app's builds are unaffected.
 on:
   pull_request:
     paths:
       - "apple/**"
-      - "shared/apple/MpvPlayer/MpvPlayerCoreBase.swift"
-      - "macos/Runner/MpvPlayer/MpvPlayerCore.swift"
-      - "ios/Runner/MpvPlayer/MpvPlayerCore.swift"
-      - "ios/Runner/MpvPlayer/ExternalDisplayManager.swift"
-      - "ios/Runner/MpvPlayer/MpvPipController.swift"
       - "tvos/Runner/Assets.xcassets/**"
       - ".github/workflows/astra-swiftui-macos.yml"
   workflow_dispatch:
