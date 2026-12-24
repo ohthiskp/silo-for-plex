@@ -555,8 +555,15 @@ final class LibraryStore {
         var snapshot = LibraryIndexSnapshot.load(from: url).flatMap { $0.items.isEmpty ? nil : $0 }
         var base = snapshot?.items ?? [:]
         snapshot?.items = [:]
-        if let checkpoint = LibraryIndexCheckpoint.load(from: checkpointURL) {
-          base.merge(checkpoint.index(order: checkpoint.libraries.keys.sorted())) { _, read in read }
+        if var checkpoint = LibraryIndexCheckpoint.load(from: checkpointURL) {
+          // KP, 2026-12-23 (out of memory again at 3 GB): each library goes
+          // straight in and is let go, instead of first building one more copy
+          // of every title the checkpoint holds. Last in wins, so going
+          // backwards keeps the first library's copy, as before.
+          for key in checkpoint.libraries.keys.sorted().reversed() {
+            guard let items = checkpoint.libraries.removeValue(forKey: key)?.items else { continue }
+            base.merge(items) { _, read in read }
+          }
         }
         LibraryMatch.addAliases(to: &base)
         return DiskIndex(

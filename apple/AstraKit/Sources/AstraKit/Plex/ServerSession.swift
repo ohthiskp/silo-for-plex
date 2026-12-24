@@ -207,6 +207,16 @@ extension PlexMetadata {
     item.roles = []
     item.directors = []
     item.images = []
+    // KP, 2026-12-23: iOS closed Astra again (3 GB) as a 126,957-title index
+    // loaded while a film opened. The texts below are only shown on Details,
+    // which reads the title in full; in the index they were most of each
+    // title's memory. Only the ids a match uses are kept.
+    item.summary = nil
+    item.tagline = nil
+    item.studio = nil
+    item.guids = item.guids.filter { g in
+      g.id.hasPrefix("tmdb://") || g.id.hasPrefix("imdb://") || g.id.hasPrefix("tvdb://")
+    }
     // The file's path on the server is never shown or played from; on a big
     // library it was a long string per title in memory and on disk.
     for m in item.media.indices {
@@ -271,7 +281,9 @@ public struct LibraryIndexSnapshot: Codable, Sendable {
     }
     let folder = url.deletingLastPathComponent().appendingPathComponent(header.folder)
     var items: [String: PlexMetadata] = [:]
-    items.reserveCapacity(header.count)
+    // Room for the title aliases added next (`LibraryMatch.addAliases`), so
+    // the table isn't grown (and briefly held twice) while they go in.
+    items.reserveCapacity(header.count * 2)
     for n in 0..<header.parts {
       // A missing part means a damaged copy: no index rather than half of one.
       guard let part = IndexParts.read(folder.appendingPathComponent("\(n).json")) else { return nil }
@@ -344,8 +356,12 @@ enum IndexParts {
 
   static func read(_ url: URL) -> [String: PlexMetadata]? {
     autoreleasepool { () -> [String: PlexMetadata]? in
-      guard let data = try? Data(contentsOf: url) else { return nil }
-      return try? JSONDecoder().decode([String: PlexMetadata].self, from: data)
+      guard let data = try? Data(contentsOf: url),
+        var part = try? JSONDecoder().decode([String: PlexMetadata].self, from: data)
+      else { return nil }
+      // Files saved by older builds still carry summaries: slimmed as they load.
+      if part.values.contains(where: { $0.summary != nil || $0.tagline != nil }) { part = part.mapValues(\.slimmed) }
+      return part
     }
   }
 }

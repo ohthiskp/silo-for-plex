@@ -123,4 +123,33 @@ final class LibraryIndexMemoryTests: XCTestCase {
     XCTAssertNil(slim?.media.first?.parts.first?.file)
     XCTAssertEqual(slim?.media.first?.parts.first?.key, "/library/parts/2/file.mkv", "what playback needs stays")
   }
+
+  /// KP, 2026-12-23: out of memory again as a 126,957-title index loaded.
+  /// Index titles carry no texts (Details reads those in full), but keep
+  /// everything a card, a match and Play use.
+  func testIndexTitlesDropTextsButKeepWhatPlayNeeds() throws {
+    var item = PlexMetadata(ratingKey: "7", type: .movie, title: "Dune", summary: String(repeating: "x", count: 900), year: 2021)
+    item.tagline = "Beyond fear, destiny awaits."
+    item.studio = "Legendary"
+    item.guids = [PlexGuid(id: "tmdb://438631"), PlexGuid(id: "imdb://tt1160419")]
+    var media = PlexMedia(id: 1, parts: [PlexPart(id: 2, key: "/library/parts/2/file.mkv", file: "/mnt/Dune.mkv")])
+    media.videoResolution = "4k"
+    item.media = [media]
+    let slim = item.slimmed
+    XCTAssertNil(slim.summary)
+    XCTAssertNil(slim.tagline)
+    XCTAssertNil(slim.studio)
+    XCTAssertNil(slim.media.first?.parts.first?.file)
+    XCTAssertEqual(slim.media.first?.parts.first?.key, "/library/parts/2/file.mkv", "Play still finds the file")
+    XCTAssertEqual(slim.media.first?.videoResolution, "4k")
+    XCTAssertEqual(slim.guids.count, 2)
+    XCTAssertEqual(slim.title, "Dune")
+
+    // An index saved by an older build sheds its texts as it loads.
+    let url = LibraryIndexSnapshot.url(serverID: "omega", in: folder)
+    try LibraryIndexSnapshot(savedAt: Date(), items: ["movie:tmdb://438631": item]).save(to: url)
+    let loaded = try XCTUnwrap(LibraryIndexSnapshot.load(from: url))
+    XCTAssertNil(loaded.items["movie:tmdb://438631"]?.summary)
+    XCTAssertEqual(loaded.items["movie:tmdb://438631"]?.ratingKey, "7")
+  }
 }

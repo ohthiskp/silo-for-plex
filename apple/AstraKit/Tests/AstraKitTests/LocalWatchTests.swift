@@ -76,4 +76,29 @@ final class LocalWatchTests: XCTestCase {
     let after = try await client.continueWatching(count: 5)
     XCTAssertTrue(after.isEmpty)
   }
+
+  /// KP, 2026-12-23: a finished episode keeps its show on Continue Watching
+  /// (its next episode comes up), one entry per show, the newest first.
+  func testRecentlyPlayedKeepsFinishedEpisodesOnePerShow() {
+    var clock = 1_000.0
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("watch-\(UUID().uuidString).json")
+    let box = WatchClockBox()
+    let s = LocalWatchStore(profileKey: "local-m", url: url, now: { Date(timeIntervalSince1970: box.time) })
+    box.time = clock
+    s.report(report("old-ep", 20_000))
+    s.setParents("old-ep", show: "show", season: "s1")
+    clock += 10; box.time = clock
+    s.report(report("new-ep", 99_000))
+    s.setParents("new-ep", show: "show", season: "s3")
+    clock += 10; box.time = clock
+    s.report(report("movie", 99_000))
+    s.setParents("movie", show: nil, season: nil)
+    XCTAssertEqual(s.recentlyPlayed(), ["new-ep"], "the finished movie leaves; the show is there once, by its newest")
+    s.removeFromContinueWatching("new-ep")
+    XCTAssertEqual(s.recentlyPlayed(), ["old-ep"])
+  }
+}
+
+private final class WatchClockBox: @unchecked Sendable {
+  var time = 0.0
 }

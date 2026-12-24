@@ -17,6 +17,8 @@ public final class LocalWatchStore: @unchecked Sendable {
     public var seasonKey: String?
     /// Whether the parents above were looked up (movies have none).
     public var parentsKnown: Bool?
+    /// Taken off Continue Watching by hand; cleared when it is played again.
+    public var hidden: Bool?
 
     public init(watched: Bool = false) { self.watched = watched }
   }
@@ -62,6 +64,7 @@ public final class LocalWatchStore: @unchecked Sendable {
       var entry = entries[report.ratingKey] ?? Entry()
       if report.durationMs > 0 { entry.durationMs = report.durationMs }
       entry.lastViewedAt = time
+      entry.hidden = nil
       if report.durationMs > 0, Double(report.timeMs) >= Self.watchedShare * Double(report.durationMs) {
         entry.watched = true
         entry.offsetMs = nil
@@ -94,7 +97,10 @@ public final class LocalWatchStore: @unchecked Sendable {
 
   /// "Remove from Continue Watching": the position goes, the watched mark stays.
   public func removeFromContinueWatching(_ key: String) {
-    update { $0[key]?.offsetMs = nil }
+    update {
+      $0[key]?.offsetMs = nil
+      $0[key]?.hidden = true
+    }
   }
 
   public func needsParents(_ key: String) -> Bool {
@@ -112,6 +118,24 @@ public final class LocalWatchStore: @unchecked Sendable {
   }
 
   // MARK: - Reading
+
+  /// What Continue Watching starts from, most recent first: titles left part
+  /// way, and episodes finished (their show's next episode comes up), one per
+  /// show when the show is known. Nothing taken off by hand.
+  public func recentlyPlayed() -> [String] {
+    lock.withLock {
+      var seenShows = Set<String>()
+      return entries.filter { _, e in
+        guard e.hidden != true, (e.lastViewedAt ?? 0) > 0 else { return false }
+        if (e.offsetMs ?? 0) > 0 { return true }
+        // Finished: an episode (its show goes on), or not yet known to be a movie.
+        return e.watched && (e.showKey != nil || e.parentsKnown != true)
+      }
+      .sorted { ($0.value.lastViewedAt ?? 0) > ($1.value.lastViewedAt ?? 0) }
+      .filter { _, e in e.showKey.map { seenShows.insert($0).inserted } ?? true }
+      .map(\.key)
+    }
+  }
 
   /// Started and not finished, most recent first.
   public func inProgress() -> [String] {

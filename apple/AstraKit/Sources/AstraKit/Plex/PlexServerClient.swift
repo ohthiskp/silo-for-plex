@@ -101,17 +101,41 @@ public struct PlexServerClient: Sendable {
       "/hubs/continueWatching",
       query: [.init(name: "count", value: String(count)), .init(name: "includeGuids", value: "1")])
     var seenShows = Set<String>()
-    return (body.Hub ?? []).flatMap(\.items).filter { item in
+    let items = (body.Hub ?? []).flatMap(\.items).filter { item in
       // One entry per show, like the Plex apps.
       guard let show = item.grandparentRatingKey else { return true }
       return seenShows.insert(show).inserted
     }
+    return await nextUp(items, dropFinished: false)
+  }
+
+  /// Each show's entry becomes the episode after the one last played
+  /// (`NextUp`), never an older one left part way (KP, 2026-12-23).
+  /// `dropFinished`: a show with nothing left to watch leaves the row.
+  func nextUp(_ items: [PlexMetadata], dropFinished: Bool) async -> [PlexMetadata] {
+    let picked = await withTaskGroup(of: (Int, PlexMetadata?).self) { group in
+      for (i, item) in items.enumerated() {
+        group.addTask {
+          guard item.type == .episode, let show = item.grandparentRatingKey, !SourceKey.isSource(item.ratingKey)
+          else { return (i, item) }
+          guard let body: MetadataBody = try? await self.get("/library/metadata/\(show)/allLeaves") else {
+            return (i, item)
+          }
+          let next = NextUp.pick(self.overlay(body.Metadata ?? []))
+          return (i, next ?? (dropFinished ? nil : item))
+        }
+      }
+      var out = [PlexMetadata?](repeating: nil, count: items.count)
+      for await (i, item) in group { out[i] = item }
+      return out
+    }
+    return picked.compactMap { $0 }
   }
 
   /// A profile kept inside Astra: its own started titles, read from the
   /// server, one per show.
   private func localContinueWatching(_ store: LocalWatchStore, count: Int) async throws -> [PlexMetadata] {
-    let keys = store.inProgress().filter { !SourceKey.isSource($0) }.prefix(count * 2)
+    let keys = store.recentlyPlayed().filter { !SourceKey.isSource($0) }.prefix(count * 2)
     let items = await withTaskGroup(of: (Int, PlexMetadata?).self) { group in
       for (i, key) in keys.enumerated() {
         group.addTask { (i, try? await self.metadata(ratingKey: key)) }
@@ -121,10 +145,12 @@ public struct PlexServerClient: Sendable {
       return found.sorted { $0.0 < $1.0 }.map(\.1)
     }
     var seenShows = Set<String>()
-    return items.filter { item in
-      guard let show = item.grandparentRatingKey else { return true }
+    let firsts = items.filter { item in
+      // A finished movie has nothing to continue.
+      guard let show = item.grandparentRatingKey else { return (item.viewOffset ?? 0) > 0 }
       return seenShows.insert(show).inserted
-    }.prefix(count).map { $0 }
+    }
+    return await nextUp(Array(firsts.prefix(count)), dropFinished: true)
   }
 
   /// More items of a home hub (its `key`), for refilling a row after de-duplication.
